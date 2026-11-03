@@ -15,8 +15,24 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
 
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+<script>
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal) {
+    await OneSignal.init({
+        appId: "8c8e23ef-d679-4a5f-8710-01bb801461fb",
+        notifyButton: { enable: false },
+        allowLocalhostAsSecureOrigin: true,
+        serviceWorkerPath: 'OneSignalSDKWorker.js',
+        serviceWorkerParam: { scope: '/' },
+        autoResubscribe: true
+    });
+    console.log('✅ OneSignal initialized');
+  });
+</script>
+
 <style>
-:root{--primary:#8b5cf6;--primary-dark:#7c3aed;--secondary:#06b6d4;--success:#10b981;--warning:#f59e0b;--danger:#ef4444;--pink:#ec4899;--bg-deep:#090d16;--card:rgba(28,36,58,.7);--border:rgba(255,255,255,.1);--text:#f1f5f9;--text-soft:#cbd5e1;--text-muted:#94a3b8;--text-dim:#64748b}
+:root{--primary:#8b5cf6;--primary-dark:#7c3aed;--primary-glow:rgba(139,92,246,.5);--secondary:#06b6d4;--success:#10b981;--warning:#f59e0b;--danger:#ef4444;--pink:#ec4899;--bg-deep:#090d16;--card:rgba(28,36,58,.7);--border:rgba(255,255,255,.1);--border-active:rgba(139,92,246,.4);--text:#f1f5f9;--text-soft:#cbd5e1;--text-muted:#94a3b8;--text-dim:#64748b}
 *{box-sizing:border-box;margin:0;padding:0;font-family:'Cairo',sans-serif;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow-x:hidden}
 body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(139,92,246,.15) 0,transparent 40%),radial-gradient(circle at 90% 100%,rgba(6,182,212,.12) 0,transparent 40%);color:var(--text);min-height:100vh;padding-bottom:120px}
@@ -195,6 +211,8 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
 .toast.error{border-color:rgba(239,68,68,.4)}
 .toast.error i{color:var(--danger)}
 .toast.info i{color:var(--secondary)}
+.toast.warning{border-color:rgba(245,158,11,.4)}
+.toast.warning i{color:var(--warning)}
 .hidden{display:none!important}
 .admin-msg-banner{margin:0 20px 15px;padding:14px 16px;background:linear-gradient(135deg,rgba(245,158,11,.25),rgba(239,68,68,.15));border:1.5px solid rgba(245,158,11,.6);border-radius:16px;display:flex;align-items:flex-start;gap:12px;position:relative;animation:msgSlideIn .5s cubic-bezier(.16,1,.3,1);box-shadow:0 10px 30px rgba(245,158,11,.2)}
 @keyframes msgSlideIn{from{opacity:0;transform:translateY(-20px)}to{opacity:1;transform:translateY(0)}}
@@ -202,9 +220,18 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
 .admin-msg-text{flex:1;min-width:0;font-size:13px;color:#fef3c7;font-weight:700;line-height:1.6;padding-top:4px;word-wrap:break-word;overflow-wrap:break-word}
 .admin-msg-close{width:32px;height:32px;border-radius:10px;background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.25);color:#fff;cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:.2s}
 .admin-msg-close:active{transform:scale(.92);background:rgba(239,68,68,.4);border-color:rgba(239,68,68,.6)}
+.customer-info-card{margin:0 0 12px;padding:12px;background:linear-gradient(135deg,rgba(139,92,246,.12),rgba(6,182,212,.06));border:1px solid rgba(139,92,246,.3);border-radius:12px;font-size:11.5px;color:var(--text-soft);line-height:1.7}
+.customer-info-card .cic-title{font-size:12px;font-weight:900;color:#a78bfa;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.customer-info-card .cic-row{display:flex;justify-content:space-between;padding:3px 0}
+.customer-info-card .cic-row b{color:#fff}
+.customer-info-card .cic-badge{display:inline-block;padding:2px 8px;border-radius:8px;font-size:10px;font-weight:900;margin-right:4px}
+.cic-badge-vip{background:rgba(245,158,11,.2);color:#fbbf24;border:1px solid rgba(245,158,11,.4)}
+.cic-badge-frequent{background:rgba(16,185,129,.2);color:#34d399;border:1px solid rgba(16,185,129,.4)}
+.cic-badge-new{background:rgba(6,182,212,.2);color:#22d3ee;border:1px solid rgba(6,182,212,.4)}
 </style>
 </head>
 <body>
+
 <!-- SPLASH -->
 <div class="splash" id="splashScreen">
     <div class="splash-logo"><i class="fas fa-motorcycle"></i></div>
@@ -331,7 +358,7 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         <div class="section" style="margin-top:20px;text-align:center">
             <div style="font-size:11px;color:var(--text-dim);line-height:1.8">
                 <div style="font-weight:900;color:var(--text-muted);margin-bottom:4px">سائق مشوار</div>
-                <div>بوابة السائق • v2.0</div>
+                <div>بوابة السائق • v2.1 (3 Firebase)</div>
             </div>
         </div>
     </div>
@@ -423,7 +450,7 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════
-// ✅ Firebase واحد فقط (family-4ff2a) - نفس مشروع صفحة التحكم
+// 🟢 Firebase #1: family-4ff2a — الطلبات والسائقين والمناطق
 // ═══════════════════════════════════════════════════════════════
 const firebaseConfig = {
     apiKey: "AIzaSyAR98tJfqxO0_LZT7GRn-peOqQB1PgP6D4",
@@ -434,6 +461,39 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
 
+// ═══════════════════════════════════════════════════════════════
+// 🔵 Firebase #2: meshwark-f8b0a — بيانات العملاء والمنتجات
+// ═══════════════════════════════════════════════════════════════
+const firebaseConfig2 = {
+    apiKey: "AIzaSyBb61hwCwDMJrV7mhkMWJOA3RhUtu1nYac",
+    authDomain: "meshwark-f8b0a.firebaseapp.com",
+    databaseURL: "https://meshwark-f8b0a-default-rtdb.firebaseio.com",
+    projectId: "meshwark-f8b0a",
+    storageBucket: "meshwark-f8b0a.firebasestorage.app",
+    messagingSenderId: "85412350921",
+    appId: "1:85412350921:web:5a654ccb3753dc1153b618"
+};
+const app2 = firebase.initializeApp(firebaseConfig2, "secondary");
+const db2 = firebase.database(app2);
+
+// ═══════════════════════════════════════════════════════════════
+// 🟣 Firebase #3: meshwark2 — التسجيلات والنقاط والحظر
+// ═══════════════════════════════════════════════════════════════
+const firebaseConfig3 = {
+    apiKey: "AIzaSyDNeFKaTiyDzSU_emOtEyLFA3f2J7uhHiE",
+    authDomain: "meshwark2.firebaseapp.com",
+    databaseURL: "https://meshwark2-default-rtdb.firebaseio.com",
+    projectId: "meshwark2",
+    storageBucket: "meshwark2.firebasestorage.app",
+    messagingSenderId: "954116788968",
+    appId: "1:954116788968:web:399fe497edca7cb47cef5d"
+};
+const app3 = firebase.initializeApp(firebaseConfig3, "third");
+const db3 = firebase.database(app3);
+
+// ═══════════════════════════════════════════════════════════════
+// State
+// ═══════════════════════════════════════════════════════════════
 let driverData = null;
 let selectedArea = null;
 let cachedAreas = [];
@@ -444,13 +504,16 @@ let allOrdersCache = {};
 let supportWhatsapp = "01115699940";
 let currentActionOrderId = null;
 let adminMsgsCache = {};
+let driverNotifListener = null;
+let customerProfileCache = {};
+let blacklistCache = {};
 
 function $id(id){ return document.getElementById(id); }
 function showToast(msg, type='info'){
     const t = $id('toast'); if(!t) return;
     $id('toastMessage').innerText = msg;
     t.className = 'toast show ' + type;
-    t.querySelector('i').className = type==='success' ? 'fas fa-check-circle' : type==='error' ? 'fas fa-times-circle' : 'fas fa-info-circle';
+    t.querySelector('i').className = type==='success' ? 'fas fa-check-circle' : type==='error' ? 'fas fa-times-circle' : type==='warning' ? 'fas fa-exclamation-triangle' : 'fas fa-info-circle';
     clearTimeout(window.toastTimer);
     window.toastTimer = setTimeout(()=>t.classList.remove('show'), 3500);
 }
@@ -470,6 +533,9 @@ function getStartOfToday(){
     return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
 }
 
+// ═══════════════════════════════════════════════════════════════
+// Boot
+// ═══════════════════════════════════════════════════════════════
 setTimeout(()=>{
     const sp = $id('splashScreen');
     if(sp) sp.classList.add('hide');
@@ -488,9 +554,7 @@ setTimeout(()=>{
     }
 }, 2200);
 
-// ═══════════════════════════════════════════════════════════════
-// ✅ المناطق من Firebase (family)
-// ═══════════════════════════════════════════════════════════════
+// ✅ المناطق من db (family)
 db.ref('areas').on('value', snap=>{
     cachedAreas = [];
     snap.forEach(c=>{
@@ -504,7 +568,7 @@ db.ref('settings/support/whatsapp').on('value', s=>{
 });
 
 // ═══════════════════════════════════════════════════════════════
-// ✅ تسجيل الدخول (providers - نفس family)
+// Login (providers - family)
 // ═══════════════════════════════════════════════════════════════
 function driverLogin(){
     const phone = ($id('phoneInput')||{}).value?.trim() || '';
@@ -512,23 +576,49 @@ function driverLogin(){
     if(!selectedArea){ return showToast('اختر منطقتك أولاً','error'); }
     if(phone.length < 11){ return showToast('رقم الموبايل لازم 11 رقم','error'); }
     if(!code){ return showToast('اكتب كود الدخول','error'); }
-    
-    db.ref(`providers/${selectedArea}`).once('value').then(snap=>{
-        let found = null;
-        snap.forEach(c=>{
-            const p = c.val();
-            if(p && p.phone === phone && p.code === code){
-                found = { ...p, area: selectedArea, key: c.key };
+
+    // ✅ فحص الحظر من db3 قبل الدخول
+    const clean = phone.replace(/\D/g,'');
+    db3.ref('blacklist/' + clean).once('value').then(blackSnap=>{
+        if(blackSnap.exists()){
+            showToast('🚫 الرقم ده محظور من الإدارة','error');
+            return;
+        }
+        db.ref(`providers/${selectedArea}`).once('value').then(snap=>{
+            let found = null;
+            snap.forEach(c=>{
+                const p = c.val();
+                if(p && p.phone === phone && p.code === code){
+                    found = { ...p, area: selectedArea, key: c.key };
+                }
+            });
+            if(found){
+                driverData = found;
+                localStorage.setItem('driver_data', JSON.stringify(driverData));
+                startApp();
+            } else {
+                showToast('رقم الموبايل أو الكود غلط','error');
+            }
+        }).catch(e=>showToast('خطأ في الاتصال','error'));
+    }).catch(()=>{
+        // في حالة فشل الاتصال بـ db3، نكمل عادي
+        db.ref(`providers/${selectedArea}`).once('value').then(snap=>{
+            let found = null;
+            snap.forEach(c=>{
+                const p = c.val();
+                if(p && p.phone === phone && p.code === code){
+                    found = { ...p, area: selectedArea, key: c.key };
+                }
+            });
+            if(found){
+                driverData = found;
+                localStorage.setItem('driver_data', JSON.stringify(driverData));
+                startApp();
+            } else {
+                showToast('رقم الموبايل أو الكود غلط','error');
             }
         });
-        if(found){
-            driverData = found;
-            localStorage.setItem('driver_data', JSON.stringify(driverData));
-            startApp();
-        } else {
-            showToast('رقم الموبايل أو الكود غلط','error');
-        }
-    }).catch(e=>showToast('خطأ في الاتصال','error'));
+    });
 }
 
 function startApp(){
@@ -556,9 +646,11 @@ function startApp(){
     listenToOrders();
     listenToDriverUpdates();
     listenToAdminMessages();
+    listenToDriverNotifications(); // ✅ جديد من db3
+    registerOneSignal();
 }
 
-// ✅ تحديث بيانات السائق (family - providers)
+// ✅ تحديث بيانات السائق من db (family)
 function listenToDriverUpdates(){
     if(!driverData || !driverData.area || !driverData.key) return;
     db.ref(`providers/${driverData.area}/${driverData.key}`).on('value', snap=>{
@@ -570,6 +662,22 @@ function listenToDriverUpdates(){
     });
 }
 
+// ✅ استقبال إشعارات الأدمن الشخصية من db3 (جديد)
+function listenToDriverNotifications(){
+    if(!driverData || !driverData.phone) return;
+    const clean = driverData.phone.replace(/\D/g,'');
+    if(driverNotifListener){ db3.ref('user_notifications/' + clean).off('value', driverNotifListener); }
+    driverNotifListener = db3.ref('user_notifications/' + clean).on('value', snap=>{
+        snap.forEach(c=>{
+            const n = c.val();
+            if(n && !n.read){
+                showToast(`📢 ${n.title}: ${n.body}`, 'warning');
+                db3.ref(`user_notifications/${clean}/${c.key}/read`).set(true);
+            }
+        });
+    });
+}
+
 function switchPage(page){
     document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(n=>n.classList.remove('active'));
@@ -577,6 +685,7 @@ function switchPage(page){
     const n = $id('nav-'+page); if(n) n.classList.add('active');
     window.scrollTo(0,0);
 }
+
 function switchOrdersTab(tab){
     activeOrdersTab = tab;
     $id('subtab-active').classList.toggle('active', tab==='active');
@@ -586,7 +695,7 @@ function switchOrdersTab(tab){
     renderOrders();
 }
 
-// ✅ الطلبات من نفس Firebase (family - orders)
+// ✅ الطلبات من db (family)
 function listenToOrders(){
     db.ref('orders').on('value', snap=>{
         allOrdersCache = {};
@@ -705,6 +814,44 @@ function getOrdersByStatus(status){
     return list;
 }
 
+// ✅ جلب بيانات العميل من db2 (جديد)
+async function getCustomerProfile(phone){
+    if(!phone) return null;
+    const clean = phone.replace(/\D/g,'');
+    if(customerProfileCache[clean]) return customerProfileCache[clean];
+    try {
+        const [custSnap, approvedSnap, pointsSnap] = await Promise.all([
+            db2.ref(`customers/${phone}`).once('value'),
+            db2.ref(`approved_users/${phone}`).once('value'),
+            db3.ref(`users_points/${clean}`).once('value')
+        ]);
+        const profile = {
+            customer: custSnap.val() || {},
+            approved: approvedSnap.val() || {},
+            points: pointsSnap.val() || 0
+        };
+        customerProfileCache[clean] = profile;
+        return profile;
+    } catch(e){
+        console.warn('Customer profile fetch failed:', e);
+        return null;
+    }
+}
+
+// ✅ فحص الحظر من db3 (جديد)
+async function checkBlacklist(phone){
+    if(!phone) return false;
+    const clean = phone.replace(/\D/g,'');
+    if(blacklistCache[clean] !== undefined) return blacklistCache[clean];
+    try {
+        const snap = await db3.ref('blacklist/' + clean).once('value');
+        blacklistCache[clean] = snap.exists();
+        return blacklistCache[clean];
+    } catch(e){
+        return false;
+    }
+}
+
 function updateOrderActionScreen(orderId){
     const o = allOrdersCache[orderId];
     if(!o) return;
@@ -742,7 +889,7 @@ function updatePharmacyBox(orderId, o){
         priceBadge.style.display = 'none';
     }
 }
-function openOrderActions(orderId){
+async function openOrderActions(orderId){
     const o = allOrdersCache[orderId]; if(!o) return;
     if(o.status === 'ready_for_driver'){ showToast('اقبل الطلب الأول عشان تشوف التفاصيل','info'); return; }
     currentActionOrderId = orderId;
@@ -769,6 +916,31 @@ function openOrderActions(orderId){
     let totalPrice = price;
     if(pharmacyPrice > 0 && getOrderFilterType(o) === 'pharma') totalPrice = pharmacyPrice;
 
+    // ✅ جلب بيانات العميل من db2
+    const profile = await getCustomerProfile(phone);
+    let customerInfoHtml = '';
+    if(profile && profile.customer && profile.customer.name){
+        const c = profile.customer;
+        const totalOrders = Number(c.totalOrders) || 0;
+        const totalSpent = Number(c.totalSpent) || 0;
+        const points = profile.points || 0;
+        let badge = '';
+        if(totalOrders >= 20) badge = '<span class="cic-badge cic-badge-vip">⭐ VIP</span>';
+        else if(totalOrders >= 5) badge = '<span class="cic-badge cic-badge-frequent">🔥 عميل دائم</span>';
+        else badge = '<span class="cic-badge cic-badge-new">🆕 جديد</span>';
+        customerInfoHtml = `
+            <div class="customer-info-card">
+                <div class="cic-title"><i class="fas fa-user-check"></i> بيانات العميل ${badge}</div>
+                <div class="cic-row"><span>📛 الاسم:</span><b>${c.name || custName}</b></div>
+                <div class="cic-row"><span>📍 المنطقة:</span><b>${c.area || '-'}</b></div>
+                ${c.address ? `<div class="cic-row"><span>🏠 العنوان:</span><b>${c.address}</b></div>` : ''}
+                <div class="cic-row"><span>📦 إجمالي طلباته:</span><b>${totalOrders}</b></div>
+                ${totalSpent > 0 ? `<div class="cic-row"><span>💰 إجمالي مشترياته:</span><b>${totalSpent} ج</b></div>` : ''}
+                <div class="cic-row"><span>⭐ نقاطه:</span><b>${points}</b></div>
+            </div>
+        `;
+    }
+
     let bodyHtml = `
         <div style="background:rgba(30,41,59,.7);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px;margin-bottom:10px">
             <div style="display:flex;align-items:center;gap:12px">
@@ -780,6 +952,7 @@ function openOrderActions(orderId){
                 </div>
             </div>
         </div>
+        ${customerInfoHtml}
         <div style="background:rgba(30,41,59,.7);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px;margin-bottom:10px">
             <div style="font-size:12.5px;font-weight:900;color:#a78bfa;margin-bottom:10px"><i class="fas fa-user"></i> معلومات العميل</div>
             <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06)">
@@ -934,7 +1107,7 @@ function getOrderIcon(type){
     return 'fa-box';
 }
 
-// ✅ رسائل الإدارة (family - admin_messages)
+// ✅ رسائل الإدارة من db (family)
 function listenToAdminMessages(){
     if(!driverData || !driverData.area) return;
     adminMsgsCache = {};
@@ -1139,9 +1312,19 @@ function renderHistoryOrderCard(o){
     </div>`;
 }
 
-function acceptOrder(id){
+// ✅ قبول الطلب مع فحص الحظر من db3
+async function acceptOrder(id){
     const o = allOrdersCache[id]; if(!o) return;
     if(hasReachedMaxOrders()){ showToast(`⚠️ وصلت للحد الأقصى`,'error'); return; }
+
+    // ✅ فحص الحظر
+    const phone = o.customerPhone || o.phone || '';
+    const isBanned = await checkBlacklist(phone);
+    if(isBanned){
+        showToast('🚫 العميل ده محظور — مش هتقدر تقبل الطلب','error');
+        return;
+    }
+
     showConfirm('fa-check-circle','قبول الطلب','هل أنت متأكد من قبول الطلب؟',()=>{
         if(hasReachedMaxOrders()){ showToast('وصلت للحد الأقصى!','error'); return; }
         db.ref('orders/'+id).update({
@@ -1287,6 +1470,46 @@ function logout(){
 document.addEventListener('visibilitychange', ()=>{
     if(!document.hidden){ renderOrders(); updateStats(); updateWallet(); }
 });
+
+// OneSignal
+async function registerOneSignal(){
+    if(!driverData){console.log('⚠️ No driverData');return;}
+    const clean=driverData.phone.replace(/\D/g,'');
+    if(!window.OneSignal){setTimeout(registerOneSignal,1000);return;}
+    try{
+        const perm=await window.OneSignal.Notifications.requestPermission();
+        if(!perm){console.log('❌ Permission denied');return;}
+        await window.OneSignal.login(clean);
+        await window.OneSignal.User.addTags({
+            driverPhone:driverData.phone,
+            driverName:driverData.name,
+            driverArea:driverData.area,
+            driverKey:driverData.key,
+            driverRole:driverData.role||'سائق',
+            role:driverData.role||'سائق'
+        });
+        let osId=null;
+        for(let i=1;i<=5;i++){
+            await new Promise(r=>setTimeout(r,1500));
+            osId=window.OneSignal.User.PushSubscription.id;
+            if(osId)break;
+        }
+        if(!osId){console.log('❌ No OneSignal ID');return;}
+        await db.ref(`push_subscriptions/${driverData.area}/${clean}`).update({
+            oneSignalId:osId,
+            driverKey:driverData.key,
+            driverName:driverData.name,
+            driverPhone:driverData.phone,
+            area:driverData.area,
+            role:driverData.role||'سائق',
+            driverRole:driverData.role||'سائق',
+            updatedAt:Date.now()
+        });
+        console.log('✅ OneSignal registered:',osId);
+    }catch(err){
+        console.log('❌ OneSignal error:',err.message);
+    }
+}
 </script>
 </body>
 </html>
