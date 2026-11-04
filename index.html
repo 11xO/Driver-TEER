@@ -230,14 +230,13 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
 .cic-badge-new{background:rgba(6,182,212,.2);color:#22d3ee;border:1px solid rgba(6,182,212,.4)}
 </style>
 </head>
-<body><!-- SPLASH -->
+<body>
 <div class="splash" id="splashScreen">
     <div class="splash-logo"><i class="fas fa-motorcycle"></i></div>
     <div class="splash-title">سائق مشوار</div>
     <div class="splash-sub">بوابة السائق</div>
 </div>
 
-<!-- LOGIN -->
 <div class="login-screen" id="loginSection" style="display:none">
     <div class="login-card">
         <div class="login-logo"><i class="fas fa-motorcycle"></i></div>
@@ -255,9 +254,7 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
     </div>
 </div>
 
-<!-- APP -->
 <div id="appSection" style="display:none">
-    <!-- HOME -->
     <div class="page active" id="page-home">
         <div class="app-header">
             <div class="header-row">
@@ -300,7 +297,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         </div>
     </div>
 
-    <!-- ORDERS -->
     <div class="page" id="page-orders">
         <div class="app-header" style="padding:16px 20px">
             <div class="header-row"><div style="flex:1"><div style="font-size:11px;color:var(--text-muted)">📦</div><div style="font-size:22px;font-weight:900">طلباتي</div></div></div>
@@ -314,7 +310,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         <div id="historyOrdersContainer" style="padding:0 20px;display:none"></div>
     </div>
 
-    <!-- WALLET -->
     <div class="page" id="page-wallet">
         <div class="app-header" style="padding:16px 20px">
             <div class="header-row"><div style="flex:1"><div style="font-size:11px;color:var(--text-muted)">💰</div><div style="font-size:22px;font-weight:900">محفظتي</div></div></div>
@@ -336,7 +331,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         </div>
     </div>
 
-    <!-- PROFILE -->
     <div class="page" id="page-profile">
         <div class="app-header" style="padding:16px 20px">
             <div class="header-row"><div style="flex:1"><div style="font-size:11px;color:var(--text-muted)">👤</div><div style="font-size:22px;font-weight:900">حسابي</div></div></div>
@@ -356,7 +350,7 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         <div class="section" style="margin-top:20px;text-align:center">
             <div style="font-size:11px;color:var(--text-dim);line-height:1.8">
                 <div style="font-weight:900;color:var(--text-muted);margin-bottom:4px">سائق مشوار</div>
-                <div>بوابة السائق • v2.1 (3 Firebase)</div>
+                <div>بوابة السائق • v3.0 (مشروعين موحدين)</div>
             </div>
         </div>
     </div>
@@ -369,7 +363,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
     </nav>
 </div>
 
-<!-- Modals -->
 <div class="modal-overlay" id="areaModalOverlay" onclick="closeAreaPicker()"></div>
 <div class="center-modal" id="areaModal">
     <div class="center-modal-header">
@@ -401,7 +394,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
 
 <div class="toast" id="toast"><i class="fas fa-info-circle"></i><span id="toastMessage">رسالة</span></div>
 
-<!-- Order Action Screen -->
 <div class="order-action-screen" id="orderActionScreen" style="position:fixed;top:0;left:0;right:0;bottom:0;background:#090d16;z-index:8001;transform:translateY(100%);transition:transform .4s;overflow-y:auto;display:flex;flex-direction:column">
     <div style="padding:12px 14px;background:rgba(139,92,246,.2);display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:10">
         <button onclick="closeOrderActions()" style="width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:15px;cursor:pointer"><i class="fas fa-arrow-right"></i></button>
@@ -420,7 +412,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
     <div id="orderActionButtons" style="padding:12px;border-top:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:8px;background:#090d16"></div>
 </div>
 
-<!-- Image Viewer -->
 <div class="image-viewer-screen" id="imageViewerScreen" style="position:fixed;top:0;left:0;right:0;bottom:0;background:#090d16;z-index:8200;transform:translateX(100%);transition:transform .4s;display:flex;flex-direction:column">
     <div style="padding:12px 14px;background:rgba(6,182,212,.2);display:flex;align-items:center;gap:10px">
         <button onclick="closeImageViewer()" style="width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:15px;cursor:pointer"><i class="fas fa-arrow-right"></i></button>
@@ -432,7 +423,6 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
     <div style="padding:12px 20px;background:rgba(9,13,22,.98);border-top:1px solid rgba(255,255,255,.1);text-align:center;color:#fff;font-size:13px;font-weight:900" id="imageViewerCaption">-</div>
 </div>
 
-<!-- Bottom Sheet -->
 <div class="modal-overlay" id="contentSheetOverlay" onclick="closeContentSheet()"></div>
 <div class="bottom-sheet" id="contentSheet" style="position:fixed;bottom:0;left:0;right:0;background:linear-gradient(180deg,rgba(30,40,60,.98),rgba(15,23,42,1));border-top-left-radius:28px;border-top-right-radius:28px;border-top:1px solid rgba(139,92,246,.4);z-index:8500;transform:translateY(100%);transition:transform .4s;max-height:85vh;overflow-y:auto;padding:12px 0 20px">
     <div style="width:40px;height:4px;background:rgba(255,255,255,.2);border-radius:4px;margin:0 auto 18px"></div>
@@ -442,11 +432,13 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         <button class="sheet-close" onclick="closeContentSheet()" style="margin-right:auto;width:36px;height:36px;border-radius:11px;background:rgba(255,255,255,.08);border:1px solid var(--border);color:var(--text-muted);cursor:pointer;font-size:14px"><i class="fas fa-times"></i></button>
     </div>
     <div style="padding:20px 22px" id="contentSheetBody"></div>
-</div><script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════
-// 🟢 Firebase #1: family-4ff2a — الطلبات والسائقين والمناطق
+// 🟢 Firebase #1: family-4ff2a — الطلبات والسائقين
 // ═══════════════════════════════════════════════════════════════
 const firebaseConfig = {
     apiKey: "AIzaSyAR98tJfqxO0_LZT7GRn-peOqQB1PgP6D4",
@@ -458,7 +450,7 @@ firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
 
 // ═══════════════════════════════════════════════════════════════
-// 🔵 Firebase #2: meshwark-f8b0a — بيانات العملاء والمنتجات
+// 🔵 Firebase #2: meshwark-f8b0a — بيانات العملاء
 // ═══════════════════════════════════════════════════════════════
 const firebaseConfig2 = {
     apiKey: "AIzaSyBb61hwCwDMJrV7mhkMWJOA3RhUtu1nYac",
@@ -469,24 +461,10 @@ const firebaseConfig2 = {
     messagingSenderId: "85412350921",
     appId: "1:85412350921:web:5a654ccb3753dc1153b618"
 };
-const app2 = firebase.initializeApp(firebaseConfig2, "secondary_" + Date.now()); 
+const app2 = firebase.initializeApp(firebaseConfig2, "secondary_" + Date.now());
 const db2 = firebase.database(app2);
-
-// ═══════════════════════════════════════════════════════════════
-// 🟣 Firebase #3: meshwark2 — التسجيلات والنقاط والحظر
-// ═══════════════════════════════════════════════════════════════
-const firebaseConfig3 = {
-    apiKey: "AIzaSyDNeFKaTiyDzSU_emOtEyLFA3f2J7uhHiE",
-    authDomain: "meshwark2.firebaseapp.com",
-    databaseURL: "https://meshwark2-default-rtdb.firebaseio.com",
-    projectId: "meshwark2",
-    storageBucket: "meshwark2.firebasestorage.app",
-    messagingSenderId: "954116788968",
-    appId: "1:954116788968:web:399fe497edca7cb47cef5d"
-};
-const app3 = firebase.initializeApp(firebaseConfig3, "third_" + Date.now()); 
-const db3 = firebase.database(app3);
-</script><script>
+</script>
+<script>
 // ═══════════════════════════════════════════════════════════════
 // State
 // ═══════════════════════════════════════════════════════════════
@@ -529,9 +507,6 @@ function getStartOfToday(){
     return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
 }
 
-// ═══════════════════════════════════════════════════════════════
-// Boot
-// ═══════════════════════════════════════════════════════════════
 setTimeout(()=>{
     const sp = $id('splashScreen');
     if(sp) sp.classList.add('hide');
@@ -550,7 +525,6 @@ setTimeout(()=>{
     }
 }, 2200);
 
-// ✅ المناطق من db (family)
 db.ref('areas').on('value', snap=>{
     cachedAreas = [];
     snap.forEach(c=>{
@@ -563,9 +537,6 @@ db.ref('settings/support/whatsapp').on('value', s=>{
     if(v) supportWhatsapp = v;
 });
 
-// ═══════════════════════════════════════════════════════════════
-// Login (providers - family)
-// ═══════════════════════════════════════════════════════════════
 function driverLogin(){
     const phone = ($id('phoneInput')||{}).value?.trim() || '';
     const code = ($id('codeInput')||{}).value?.trim() || '';
@@ -573,9 +544,8 @@ function driverLogin(){
     if(phone.length < 11){ return showToast('رقم الموبايل لازم 11 رقم','error'); }
     if(!code){ return showToast('اكتب كود الدخول','error'); }
 
-    // ✅ فحص الحظر من db3 قبل الدخول
     const clean = phone.replace(/\D/g,'');
-    db3.ref('blacklist/' + clean).once('value').then(blackSnap=>{
+    db.ref('blacklist/' + clean).once('value').then(blackSnap=>{
         if(blackSnap.exists()){
             showToast('🚫 الرقم ده محظور من الإدارة','error');
             return;
@@ -597,7 +567,6 @@ function driverLogin(){
             }
         }).catch(e=>showToast('خطأ في الاتصال','error'));
     }).catch(()=>{
-        // في حالة فشل الاتصال بـ db3، نكمل عادي
         db.ref(`providers/${selectedArea}`).once('value').then(snap=>{
             let found = null;
             snap.forEach(c=>{
@@ -642,11 +611,10 @@ function startApp(){
     listenToOrders();
     listenToDriverUpdates();
     listenToAdminMessages();
-    listenToDriverNotifications(); // ✅ جديد من db3
+    listenToDriverNotifications();
     registerOneSignal();
 }
 
-// ✅ تحديث بيانات السائق من db (family)
 function listenToDriverUpdates(){
     if(!driverData || !driverData.area || !driverData.key) return;
     db.ref(`providers/${driverData.area}/${driverData.key}`).on('value', snap=>{
@@ -658,17 +626,16 @@ function listenToDriverUpdates(){
     });
 }
 
-// ✅ استقبال إشعارات الأدمن الشخصية من db3 (جديد)
 function listenToDriverNotifications(){
     if(!driverData || !driverData.phone) return;
     const clean = driverData.phone.replace(/\D/g,'');
-    if(driverNotifListener){ db3.ref('user_notifications/' + clean).off('value', driverNotifListener); }
-    driverNotifListener = db3.ref('user_notifications/' + clean).on('value', snap=>{
+    if(driverNotifListener){ db.ref('user_notifications/' + clean).off('value', driverNotifListener); }
+    driverNotifListener = db.ref('user_notifications/' + clean).on('value', snap=>{
         snap.forEach(c=>{
             const n = c.val();
             if(n && !n.read){
                 showToast(`📢 ${n.title}: ${n.body}`, 'warning');
-                db3.ref(`user_notifications/${clean}/${c.key}/read`).set(true);
+                db.ref(`user_notifications/${clean}/${c.key}/read`).set(true);
             }
         });
     });
@@ -691,7 +658,6 @@ function switchOrdersTab(tab){
     renderOrders();
 }
 
-// ✅ الطلبات من db (family)
 function listenToOrders(){
     db.ref('orders').on('value', snap=>{
         allOrdersCache = {};
@@ -810,7 +776,6 @@ function getOrdersByStatus(status){
     return list;
 }
 
-// ✅ جلب بيانات العميل من db2 (جديد)
 async function getCustomerProfile(phone){
     if(!phone) return null;
     const clean = phone.replace(/\D/g,'');
@@ -819,7 +784,7 @@ async function getCustomerProfile(phone){
         const [custSnap, approvedSnap, pointsSnap] = await Promise.all([
             db2.ref(`customers/${phone}`).once('value'),
             db2.ref(`approved_users/${phone}`).once('value'),
-            db3.ref(`users_points/${clean}`).once('value')
+            db.ref(`users_points/${clean}`).once('value')
         ]);
         const profile = {
             customer: custSnap.val() || {},
@@ -834,13 +799,12 @@ async function getCustomerProfile(phone){
     }
 }
 
-// ✅ فحص الحظر من db3 (جديد)
 async function checkBlacklist(phone){
     if(!phone) return false;
     const clean = phone.replace(/\D/g,'');
     if(blacklistCache[clean] !== undefined) return blacklistCache[clean];
     try {
-        const snap = await db3.ref('blacklist/' + clean).once('value');
+        const snap = await db.ref('blacklist/' + clean).once('value');
         blacklistCache[clean] = snap.exists();
         return blacklistCache[clean];
     } catch(e){
@@ -912,7 +876,6 @@ async function openOrderActions(orderId){
     let totalPrice = price;
     if(pharmacyPrice > 0 && getOrderFilterType(o) === 'pharma') totalPrice = pharmacyPrice;
 
-    // ✅ جلب بيانات العميل من db2
     const profile = await getCustomerProfile(phone);
     let customerInfoHtml = '';
     if(profile && profile.customer && profile.customer.name){
@@ -1103,7 +1066,6 @@ function getOrderIcon(type){
     return 'fa-box';
 }
 
-// ✅ رسائل الإدارة من db (family)
 function listenToAdminMessages(){
     if(!driverData || !driverData.area) return;
     adminMsgsCache = {};
@@ -1308,12 +1270,10 @@ function renderHistoryOrderCard(o){
     </div>`;
 }
 
-// ✅ قبول الطلب مع فحص الحظر من db3
 async function acceptOrder(id){
     const o = allOrdersCache[id]; if(!o) return;
     if(hasReachedMaxOrders()){ showToast(`⚠️ وصلت للحد الأقصى`,'error'); return; }
 
-    // ✅ فحص الحظر
     const phone = o.customerPhone || o.phone || '';
     const isBanned = await checkBlacklist(phone);
     if(isBanned){
@@ -1467,7 +1427,6 @@ document.addEventListener('visibilitychange', ()=>{
     if(!document.hidden){ renderOrders(); updateStats(); updateWallet(); }
 });
 
-// OneSignal
 async function registerOneSignal(){
     if(!driverData){console.log('⚠️ No driverData');return;}
     const clean=driverData.phone.replace(/\D/g,'');
