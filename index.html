@@ -230,9 +230,7 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
 .cic-badge-new{background:rgba(6,182,212,.2);color:#22d3ee;border:1px solid rgba(6,182,212,.4)}
 </style>
 </head>
-<body>
-
-<!-- SPLASH -->
+<body><!-- SPLASH -->
 <div class="splash" id="splashScreen">
     <div class="splash-logo"><i class="fas fa-motorcycle"></i></div>
     <div class="splash-title">سائق مشوار</div>
@@ -444,9 +442,7 @@ body{background:#090d16;background-image:radial-gradient(circle at 10% 0%,rgba(1
         <button class="sheet-close" onclick="closeContentSheet()" style="margin-right:auto;width:36px;height:36px;border-radius:11px;background:rgba(255,255,255,.08);border:1px solid var(--border);color:var(--text-muted);cursor:pointer;font-size:14px"><i class="fas fa-times"></i></button>
     </div>
     <div style="padding:20px 22px" id="contentSheetBody"></div>
-</div>
-
-<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+</div><script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════
@@ -473,7 +469,7 @@ const firebaseConfig2 = {
     messagingSenderId: "85412350921",
     appId: "1:85412350921:web:5a654ccb3753dc1153b618"
 };
-const app2 = firebase.initializeApp(firebaseConfig2, "secondary");
+const app2 = firebase.initializeApp(firebaseConfig2, "secondary_" + Date.now()); 
 const db2 = firebase.database(app2);
 
 // ═══════════════════════════════════════════════════════════════
@@ -488,9 +484,9 @@ const firebaseConfig3 = {
     messagingSenderId: "954116788968",
     appId: "1:954116788968:web:399fe497edca7cb47cef5d"
 };
-const app3 = firebase.initializeApp(firebaseConfig3, "third");
+const app3 = firebase.initializeApp(firebaseConfig3, "third_" + Date.now()); 
 const db3 = firebase.database(app3);
-
+</script><script>
 // ═══════════════════════════════════════════════════════════════
 // State
 // ═══════════════════════════════════════════════════════════════
