@@ -1,0 +1,10 @@
+<div class="modal-overlay" id="contentSheetOverlay" onclick="closeContentSheet()"></div>
+<div class="bottom-sheet" id="contentSheet" style="position:fixed;bottom:0;left:0;right:0;background:linear-gradient(180deg,rgba(30,40,60,.98),rgba(15,23,42,1));border-top-left-radius:28px;border-top-right-radius:28px;border-top:1px solid rgba(139,92,246,.4);z-index:8500;transform:translateY(100%);transition:transform .4s;max-height:85vh;overflow-y:auto;padding:12px 0 20px">
+    <div style="width:40px;height:4px;background:rgba(255,255,255,.2);border-radius:4px;margin:0 auto 18px"></div>
+    <div style="padding:0 22px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:14px">
+        <div style="width:50px;height:50px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff" id="contentSheetIcon"><i class="fas fa-list"></i></div>
+        <div><div style="font-size:18px;font-weight:900;color:#fff" id="contentSheetTitle">التفاصيل</div><div style="font-size:11.5px;color:var(--text-muted);margin-top:3px" id="contentSheetSub">-</div></div>
+        <button class="sheet-close" onclick="closeContentSheet()" style="margin-right:auto;width:36px;height:36px;border-radius:11px;background:rgba(255,255,255,.08);border:1px solid var(--border);color:var(--text-muted);cursor:pointer;font-size:14px"><i class="fas fa-times"></i></button>
+    </div>
+    <div style="padding:20px 22px" id="contentSheetBody"></div>
+</div>

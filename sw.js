@@ -1,7 +1,21 @@
-const CACHE_NAME = 'mishwar-driver-v1';
+const CACHE_NAME = 'teer-driver-v1';
 const urlsToCache = [
   './index.html',
-  './manifest.json'
+  './manifest.json',
+  './styles.css',
+  './app.js',
+  './components-loader.js',
+  './logo.png',
+  './icon-192.png',
+  './icon-512.png',
+  './partials/splash.html',
+  './partials/login.html',
+  './partials/app.html',
+  './partials/dialogs.html',
+  './partials/toast.html',
+  './partials/order-actions.html',
+  './partials/image-viewer.html',
+  './partials/content-sheet.html'
 ];
 
 self.addEventListener('install', event => {
@@ -29,8 +43,7 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   if (event.request.url.includes('firebase') || 
       event.request.url.includes('googleapis') ||
-      event.request.url.includes('gstatic') ||
-      event.request.url.includes('onesignal')) {
+      event.request.url.includes('gstatic')) {
     return;
   }
   event.respondWith(
@@ -62,75 +75,6 @@ self.addEventListener('fetch', event => {
         });
       })
   );
-});
-
-// ====== Push Notifications ======
-self.addEventListener('push', event => {
-  console.log('🔔 Push received!');
-  let data = {
-    title: '🛵 طلب جديد',
-    body: 'عندك طلب جديد في انتظارك',
-    icon: 'https://cdn-icons-png.flaticon.com/512/3063/3063822.png',
-    badge: 'https://cdn-icons-png.flaticon.com/512/3063/3063822.png',
-    tag: 'mishwar-order-' + Date.now(),
-    requireInteraction: true,
-    vibrate: [200, 100, 200, 100, 200],
-    data: {
-      url: './index.html',
-      timestamp: Date.now()
-    },
-    actions: [
-      { action: 'open', title: '📱 افتح التطبيق' },
-      { action: 'close', title: '✖️ إغلاق' }
-    ]
-  };
-  if (event.data) {
-    try {
-      const payload = event.data.json();
-      data = { ...data, ...payload };
-    } catch (e) {
-      data.body = event.data.text() || data.body;
-    }
-  }
-  event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: data.icon,
-      badge: data.badge,
-      tag: data.tag,
-      requireInteraction: data.requireInteraction,
-      vibrate: data.vibrate,
-      data: data.data,
-      actions: data.actions,
-      dir: 'rtl',
-      lang: 'ar'
-    })
-  );
-});
-
-self.addEventListener('notificationclick', event => {
-  console.log('👆 Notification clicked:', event.action);
-  event.notification.close();
-  if (event.action === 'close') return;
-  const urlToOpen = event.notification.data?.url || './index.html';
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true })
-      .then(clientList => {
-        for (let i = 0; i < clientList.length; i++) {
-          const client = clientList[i];
-          if (client.url.includes('index.html') && 'focus' in client) {
-            return client.focus();
-          }
-        }
-        if (clients.openWindow) {
-          return clients.openWindow(urlToOpen);
-        }
-      })
-  );
-});
-
-self.addEventListener('notificationclose', event => {
-  console.log('❌ Notification closed');
 });
 
 self.addEventListener('message', event => {

@@ -1,7 +1,7 @@
 {
-  "name": "سائق مشوار",
-  "short_name": "سائق مشوار",
-  "description": "بوابة السائق - مشوارك",
+  "name": "سائق TEER",
+  "short_name": "سائق TEER",
+  "description": "بوابة السائق",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -12,19 +12,19 @@
   "dir": "rtl",
   "icons": [
     {
-      "src": "https://11xo.github.io/Driver-Mashwar/icon-192.png",
+      "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "https://11xo.github.io/Driver-Mashwar/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "https://11xo.github.io/Driver-Mashwar/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

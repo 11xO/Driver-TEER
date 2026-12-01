@@ -1,0 +1,109 @@
+<div id="appSection" style="display:none">
+    <div class="page active" id="page-home">
+        <div class="app-header">
+            <div class="header-row">
+                <div class="user-avatar" id="userAvatar">👤</div>
+                <div class="user-text">
+                    <div class="user-greet-line" id="greetText">صباح الخير 👋</div>
+                    <div class="user-name-line">
+                        <span id="displayName">اسمك</span>
+                        <span class="role-badge" id="roleBadge">🛺 سائق</span>
+                    </div>
+                    <div class="user-location-line"><i class="fas fa-map-marker-alt"></i><span id="displayArea">منطقتك</span></div>
+                </div>
+                <button class="theme-toggle" id="themeToggle" type="button" onclick="toggleTheme()" aria-label="تبديل الوضع"><i class="fas fa-moon"></i></button>
+                <button class="notif-btn" id="notifBtn" onclick="requestNotifPermission()"><i class="fas fa-bell"></i><span class="badge hidden" id="notifBadge">0</span></button>
+            </div>
+        </div>
+        <div class="admin-msg-banner" id="adminMsgBanner" style="display:none">
+            <div class="admin-msg-icon">📢</div>
+            <div class="admin-msg-text" id="adminMsgText">-</div>
+            <button class="admin-msg-close" onclick="closeAdminMessage()"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="wallet-mini" onclick="switchPage('wallet')">
+            <div class="wallet-mini-icon">💵</div>
+            <div class="wallet-mini-info">
+                <div class="wallet-mini-label">أرباح النهارده</div>
+                <div class="wallet-mini-value"><span id="walletMiniValue">0</span> <small>ج</small></div>
+            </div>
+            <i class="fas fa-chevron-left" style="color:rgba(255,255,255,.7);font-size:14px;position:relative;z-index:1"></i>
+        </div>
+        <div class="stats-row">
+            <div class="stat-box"><i class="fas fa-box" style="color:var(--primary)"></i><div class="sv" id="statTodayOrders">0</div><div class="sl">طلبات النهارده</div></div>
+            <div class="stat-box"><i class="fas fa-check-circle" style="color:var(--success)"></i><div class="sv" id="statCompleted">0</div><div class="sl">مكتملة</div></div>
+        </div>
+        <div class="filter-tabs" id="homeFilterTabs"></div>
+        <div class="section">
+            <div class="section-header">
+                <div class="section-title"><i class="fas fa-bell"></i> طلبات جديدة</div>
+                <span class="section-count" id="newOrdersCount">0</span>
+            </div>
+            <div id="newOrdersContainer"></div>
+        </div>
+    </div>
+
+    <div class="page" id="page-orders">
+        <div class="app-header" style="padding:16px 20px">
+            <div class="header-row"><div style="flex:1"><div style="font-size:11px;color:var(--text-muted)">📦</div><div style="font-size:22px;font-weight:900">طلباتي</div></div></div>
+        </div>
+        <div class="sub-tabs">
+            <button class="sub-tab active" id="subtab-active" onclick="switchOrdersTab('active')"><i class="fas fa-motorcycle"></i> جارية</button>
+            <button class="sub-tab" id="subtab-history" onclick="switchOrdersTab('history')"><i class="fas fa-archive"></i> أرشيف</button>
+        </div>
+        <div class="filter-tabs" id="ordersFilterTabs"></div>
+        <div id="activeOrdersContainer" style="padding:0 20px"></div>
+        <div id="historyOrdersContainer" style="padding:0 20px;display:none"></div>
+    </div>
+
+    <div class="page" id="page-wallet">
+        <div class="app-header" style="padding:16px 20px">
+            <div class="header-row"><div style="flex:1"><div style="font-size:11px;color:var(--text-muted)">💰</div><div style="font-size:22px;font-weight:900">محفظتي</div></div></div>
+        </div>
+        <div class="wallet-big-card">
+            <div class="wallet-big-label">💵 أرباح النهارده</div>
+            <div class="wallet-big-value"><span id="walletBigValue">0</span> <small>ج</small></div>
+            <div class="wallet-big-note">💡 بيتصفّر تلقائي كل يوم الساعة 12 بالليل</div>
+        </div>
+        <div class="wallet-row">
+            <div class="wallet-row-icon" style="background:linear-gradient(135deg,#10b981,#059669)"><i class="fas fa-check-circle"></i></div>
+            <div class="wallet-row-info"><div class="wallet-row-label">إجمالي التسليمات</div><div class="wallet-row-sub">عدد الطلبات المكتملة</div></div>
+            <div class="wallet-row-value" id="walletOrdersCount">0</div>
+        </div>
+        <div class="wallet-row">
+            <div class="wallet-row-icon" style="background:linear-gradient(135deg,#f59e0b,#d97706)"><i class="fas fa-coins"></i></div>
+            <div class="wallet-row-info"><div class="wallet-row-label">العمولة المستحقة</div><div class="wallet-row-sub">مديونية للمشروع</div></div>
+            <div class="wallet-row-value debt" id="walletDebt">0 ج</div>
+        </div>
+    </div>
+
+    <div class="page" id="page-profile">
+        <div class="app-header" style="padding:16px 20px">
+            <div class="header-row"><div style="flex:1"><div style="font-size:11px;color:var(--text-muted)">👤</div><div style="font-size:22px;font-weight:900">حسابي</div></div></div>
+        </div>
+        <div class="profile-card" style="margin-top:18px">
+            <div class="profile-avatar" id="profileAvatar">👤</div>
+            <div class="profile-name" id="profileName">اسمك</div>
+            <div class="profile-phone" id="profilePhone">01xxxxxxxxx</div>
+            <div class="profile-area"><i class="fas fa-map-marker-alt"></i><span id="profileArea">منطقتك</span></div>
+        </div>
+        <div class="profile-list">
+            <button class="profile-list-item" onclick="switchPage('wallet')"><div class="pli-icon" style="background:linear-gradient(135deg,var(--warning),#d97706)"><i class="fas fa-wallet"></i></div><div class="pli-text">محفظتي<small>رصيدك والعمولات</small></div><i class="fas fa-chevron-left"></i></button>
+            <button class="profile-list-item" onclick="requestNotifPermission()"><div class="pli-icon" style="background:linear-gradient(135deg,#ef4444,#dc2626)"><i class="fas fa-bell"></i></div><div class="pli-text">الإشعارات<small id="profileNotifStatus">غير مفعّلة</small></div><i class="fas fa-chevron-left"></i></button>
+            <button class="profile-list-item" onclick="openWhatsappSupport()"><div class="pli-icon" style="background:linear-gradient(135deg,#25D366,#128C7E)"><i class="fab fa-whatsapp"></i></div><div class="pli-text">مساعدة ودعم<small>تواصل مع الإدارة على واتساب</small></div><i class="fas fa-chevron-left"></i></button>
+            <button class="profile-list-item" onclick="logout()"><div class="pli-icon" style="background:linear-gradient(135deg,var(--danger),#b91c1c)"><i class="fas fa-sign-out-alt"></i></div><div class="pli-text">تسجيل الخروج<small>هتخرج من حسابك</small></div><i class="fas fa-chevron-left"></i></button>
+        </div>
+        <div class="section" style="margin-top:20px;text-align:center">
+            <div style="font-size:11px;color:var(--text-dim);line-height:1.8">
+                <div style="font-weight:900;color:var(--text-muted);margin-bottom:4px">سائق TEER</div>
+                <div>بوابة السائق • v3.0 (مشروعين موحدين)</div>
+            </div>
+        </div>
+    </div>
+
+    <nav class="bottom-nav" id="bottomNav">
+        <button class="nav-btn active" id="nav-home" data-color="home" onclick="switchPage('home')"><i class="fas fa-home"></i><span>الرئيسية</span><span class="badge-num hidden" id="badgeHome">0</span></button>
+        <button class="nav-btn" id="nav-orders" data-color="orders" onclick="switchPage('orders')"><i class="fas fa-box"></i><span>طلباتي</span></button>
+        <button class="nav-btn" id="nav-wallet" data-color="wallet" onclick="switchPage('wallet')"><i class="fas fa-wallet"></i><span>محفظتي</span></button>
+        <button class="nav-btn" id="nav-profile" data-color="profile" onclick="switchPage('profile')"><i class="fas fa-user"></i><span>حسابي</span></button>
+    </nav>
+</div>
