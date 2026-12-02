@@ -1,9 +1,12 @@
-const CACHE_NAME = 'teer-driver-v1';
+importScripts('./firebase-messaging-sw.js');
+
+const CACHE_NAME = 'teer-driver-v2';
 const urlsToCache = [
   './index.html',
   './manifest.json',
   './styles.css',
   './app.js',
+  './firebase-messaging-sw.js',
   './components-loader.js',
   './logo.png',
   './icon-192.png',

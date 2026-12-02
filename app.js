@@ -14,6 +14,9 @@ let adminMsgsCache = {};
 let driverNotifListener = null;
 let customerProfileCache = {};
 let blacklistCache = {};
+const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
+let messagingSetupPromise = null;
+let serviceWorkerRegistrationPromise = null;
 
 function applyTheme(theme){
     const light = theme === 'light';
@@ -229,6 +232,64 @@ function startApp(){
     listenToDriverUpdates();
     listenToAdminMessages();
     listenToDriverNotifications();
+    initializeFirebaseMessaging()
+        .then(messaging=>{
+            if(messaging && Notification.permission === 'granted') return updateDriverFcmToken(messaging);
+        })
+        .catch(error=>{
+            console.error('Failed to initialize Firebase messaging:', error);
+            showToast('تعذر تجهيز إشعارات الطلبات', 'error');
+        });
+}
+
+function registerAppServiceWorker(){
+    if(!('serviceWorker' in navigator)) return Promise.reject(new Error('Service workers are not supported'));
+    if(!serviceWorkerRegistrationPromise){
+        serviceWorkerRegistrationPromise = navigator.serviceWorker.register('./sw.js').catch(error=>{
+            serviceWorkerRegistrationPromise = null;
+            throw error;
+        });
+    }
+    return serviceWorkerRegistrationPromise;
+}
+
+async function initializeFirebaseMessaging(){
+    if(!messagingSetupPromise){
+        messagingSetupPromise = (async()=>{
+            if(!('Notification' in window) || !firebase.messaging || !await firebase.messaging.isSupported()) return null;
+            await registerAppServiceWorker();
+            const messaging = firebase.messaging();
+            messaging.onMessage(payload=>{
+                const notification = payload.notification || {};
+                const data = payload.data || {};
+                const title = notification.title || data.title || 'طلب جديد';
+                const body = notification.body || data.body || 'وصلك إشعار جديد';
+                showToast(`📢 ${title}: ${body}`, 'warning');
+            });
+            return messaging;
+        })().catch(error=>{
+            messagingSetupPromise = null;
+            throw error;
+        });
+    }
+    return messagingSetupPromise;
+}
+
+async function updateDriverFcmToken(messaging){
+    if(!driverData || !driverData.area || !driverData.key) throw new Error('A signed-in driver is required to save the FCM token');
+    const serviceWorkerRegistration = await registerAppServiceWorker();
+    const token = await messaging.getToken({
+        vapidKey: FCM_VAPID_KEY,
+        serviceWorkerRegistration
+    });
+    if(!token) throw new Error('Firebase did not return an FCM token');
+    const updatedAt = Date.now();
+    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
+        fcmToken: token,
+        fcmTokenUpdatedAt: updatedAt
+    });
+    driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
+    localStorage.setItem('driver_data', JSON.stringify(driverData));
 }
 
 function listenToDriverUpdates(){
@@ -1017,9 +1078,19 @@ function closeSuccess(){ $id('successOverlay').classList.remove('show'); $id('su
 
 async function requestNotifPermission(){
     if(!('Notification' in window)){ showToast('المتصفح مش بيدعم الإشعارات','error'); return; }
-    const perm = await Notification.requestPermission();
-    if(perm === 'granted'){ showToast('✅ تم تفعيل الإشعارات','success'); if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅'; }
-    else { showToast('لازم توافق على الإشعارات','error'); }
+    if(!driverData || !driverData.area || !driverData.key){ showToast('سجّل الدخول أولاً لتفعيل إشعارات الطلبات','error'); return; }
+    try{
+        const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+        if(perm !== 'granted'){ showToast('لازم توافق على الإشعارات','error'); return; }
+        const messaging = await initializeFirebaseMessaging();
+        if(!messaging){ showToast('الإشعارات غير مدعومة في هذا المتصفح','error'); return; }
+        await updateDriverFcmToken(messaging);
+        showToast('✅ تم تفعيل إشعارات الطلبات','success');
+        if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅';
+    }catch(error){
+        console.error('Failed to enable push notifications:', error);
+        showToast('تعذر تفعيل إشعارات الطلبات. تحقق من الاتصال وحاول مجدداً', 'error');
+    }
 }
 function updateNotifStatus(){
     if(!('Notification' in window)) return;
@@ -1027,9 +1098,7 @@ function updateNotifStatus(){
 }
 
 if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
+    registerAppServiceWorker().catch(error=>console.error('Failed to register service worker:', error));
 }
 function openWhatsappSupport(){
     const num = supportWhatsapp.replace(/\D/g,'');
@@ -1038,8 +1107,19 @@ function openWhatsappSupport(){
 }
 function logout(){
     showConfirm('fa-sign-out-alt','تسجيل الخروج','هل أنت متأكد إنك عايز تخرج من حسابك؟',()=>{
-        localStorage.removeItem('driver_data');
-        location.reload();
+        const tokenRef = driverData && driverData.area && driverData.key && driverData.fcmToken
+            ? db.ref(`providers/${driverData.area}/${driverData.key}`)
+            : null;
+        const clearToken = tokenRef ? tokenRef.update({ fcmToken: null, fcmTokenUpdatedAt: null }) : Promise.resolve();
+        clearToken
+            .catch(error=>{
+                console.error('Failed to remove the signed-out driver FCM token:', error);
+                showToast('تعذر حذف ربط الإشعارات من الحساب', 'error');
+            })
+            .then(()=>{
+                localStorage.removeItem('driver_data');
+                location.reload();
+            });
     });
 }
 document.addEventListener('visibilitychange', ()=>{
