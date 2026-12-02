@@ -14,11 +14,11 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-messaging.onBackgroundMessage(payload=>{
+messaging.onBackgroundMessage((payload) => {
     const data = payload.data || {};
 
-    // Firebase displays notification payloads automatically; show data-only messages here.
-    if(payload.notification) return;
+    // لو الرسالة فيها notification جاهز، فايربيس بيعرضه تلقائياً؛ هنا بنعالج رسائل الـ data فقط
+    if (payload.notification) return;
 
     const title = data.title || 'طلب جديد';
     const body = data.body || 'وصلك طلب جديد';
@@ -37,11 +37,18 @@ messaging.onBackgroundMessage(payload=>{
     });
 });
 
-self.addEventListener('notificationclick', event=>{
+self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const targetUrl = new URL(event.notification.data && event.notification.data.url || './index.html', self.location.origin).href;
-    event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients=>{
-        const client = clients.find(windowClient=>windowClient.url === targetUrl);
-        return client ? client.focus() : self.clients.openWindow(targetUrl);
-    }));
+    const rawUrl = (event.notification.data && event.notification.data.url) || './index.html';
+    const targetUrl = new URL(rawUrl, self.location.origin).href;
+
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+            const existingClient = clientsList.find((client) => client.url.startsWith(targetUrl));
+            if (existingClient) {
+                return existingClient.focus();
+            }
+            return self.clients.openWindow(targetUrl);
+        })
+    );
 });
