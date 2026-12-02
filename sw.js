@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v2';
+const CACHE_NAME = 'teer-driver-v3'; // غيرنا الإصدار عشان المتصفح يحدث الكاش فوراً
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -45,10 +45,11 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   if (event.request.url.includes('firebase') || 
-      event.request.url.includes('googleapis') ||
+      event.request.url.includes('googleapis') || 
       event.request.url.includes('gstatic')) {
     return;
   }
+
   event.respondWith(
     caches.match(event.request)
       .then(response => {
@@ -62,6 +63,7 @@ self.addEventListener('fetch', event => {
           }).catch(() => {});
           return response;
         }
+
         return fetch(event.request).then(response => {
           if (!response || response.status !== 200 || response.type !== 'basic') {
             return response;
@@ -75,6 +77,7 @@ self.addEventListener('fetch', event => {
           if (event.request.destination === 'document') {
             return caches.match('./index.html');
           }
+          return new Response('', { status: 408, statusText: 'Offline' });
         });
       })
   );
