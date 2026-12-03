@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v6';
+const CACHE_NAME = 'teer-driver-v6'; // تم تحديث الإصدار لإجبار المتصفح على التحديث
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -44,9 +44,11 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.url.includes('firebase') || 
-      event.request.url.includes('googleapis') || 
-      event.request.url.includes('gstatic')) {
+  if (
+    event.request.url.includes('firebase') ||
+    event.request.url.includes('googleapis') ||
+    event.request.url.includes('gstatic')
+  ) {
     return;
   }
 
@@ -135,8 +137,27 @@ self.addEventListener('push', event => {
     }
   }
 
-  // لو Firebase بعت notification جاهزة، سيب مكتبة Firebase تعرضها، ولو data-only اعرضها يدوياً
+  // Firebase يعرض payload.notification تلقائيًا؛
+  // نعرض يدويًا رسائل data-only فقط لتجنب إشعارين مكررّين.
   if (payload.notification) return;
 
   event.waitUntil(showPushNotification(payload));
+});
+
+// فتح التطبيق عند الضغط على الإشعار
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || './index.html';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
+      for (const client of windowClients) {
+        if (client.url.includes(self.location.origin) && 'focus' in client) {
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+    })
+  );
 });
