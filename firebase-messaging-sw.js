@@ -15,26 +15,9 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-    const data = payload.data || {};
-
-    // لو الرسالة فيها notification جاهز، فايربيس بيعرضه تلقائياً؛ هنا بنعالج رسائل الـ data فقط
-    if (payload.notification) return;
-
-    const title = data.title || 'طلب جديد';
-    const body = data.body || 'وصلك طلب جديد';
-    const url = data.url || './index.html';
-
-    return self.registration.showNotification(title, {
-        body,
-        icon: './icon-192.png',
-        badge: './icon-192.png',
-        tag: data.tag || `teer-${data.orderId || Date.now()}`,
-        requireInteraction: true,
-        vibrate: [200, 100, 200],
-        dir: 'rtl',
-        lang: 'ar',
-        data: { url }
-    });
+    // عرض الإشعارات تتم مركزيًا من حدث push في sw.js،
+    // حتى تعمل الرسائل دون فتح التطبيق أو المتصفح.
+    return;
 });
 
 self.addEventListener('notificationclick', (event) => {

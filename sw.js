@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v4'; // غيرنا الإصدار عشان المتصفح يحدث الكاش فوراً
+const CACHE_NAME = 'teer-driver-v5';
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -86,16 +86,58 @@ self.addEventListener('fetch', event => {
 self.addEventListener('message', event => {
   console.log('💬 Message from page:', event.data);
   if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
-    self.registration.showNotification(event.data.title || '🛵 طلب جديد', {
-      body: event.data.body || 'عندك طلب جديد',
-      icon: 'https://cdn-icons-png.flaticon.com/512/3063/3063822.png',
-      badge: 'https://cdn-icons-png.flaticon.com/512/3063/3063822.png',
-      tag: 'mishwar-' + Date.now(),
-      requireInteraction: true,
-      vibrate: [200, 100, 200],
-      dir: 'rtl',
-      lang: 'ar',
-      data: { url: './index.html' }
-    });
+    event.waitUntil(showPushNotification(event.data));
   }
+});
+
+function parsePushPayload(payload){
+  if(!payload) return {};
+  if(typeof payload === 'string'){
+    try{
+      return JSON.parse(payload);
+    }catch(error){
+      return { data: { title: 'طلب جديد', body: payload } };
+    }
+  }
+  return payload;
+}
+
+function showPushNotification(payload){
+  const notification = payload.notification || {};
+  const data = payload.data || {};
+  const title = notification.title || data.title || payload.title || '🛵 طلب جديد';
+  const body = notification.body || data.body || payload.body || 'عندك طلب جديد';
+  const rawUrl = data.url || './index.html';
+  const url = new URL(rawUrl, self.location.origin).href;
+  const tag = data.tag || `teer-${data.orderId || 'new-order'}`;
+
+  return self.registration.showNotification(title, {
+    body,
+    icon: './icon-192.png',
+    badge: './icon-192.png',
+    tag,
+    requireInteraction: true,
+    vibrate: [200, 100, 200],
+    dir: 'rtl',
+    lang: 'ar',
+    data: { url }
+  });
+}
+
+self.addEventListener('push', event=>{
+  let payload = {};
+
+  if(event.data){
+    try{
+      payload = parsePushPayload(event.data.text());
+    }catch(error){
+      console.error('Failed to read push payload:', error);
+    }
+  }
+
+  // Firebase يعرض payload.notification تلقائيًا؛
+  // نعرض يدويًا رسائل data-only فقط لتجنب إشعارين مكررّين.
+  if(payload.notification) return;
+
+  event.waitUntil(showPushNotification(payload));
 });
