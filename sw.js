@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v8';
+const CACHE_NAME = 'teer-driver-v9';
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -46,7 +46,7 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.url.endsWith('/OneSignalSDKWorker.js')) return;
+  if (new URL(event.request.url).pathname.endsWith('/OneSignalSDKWorker.js')) return;
   if (
     event.request.url.includes('firebase') ||
     event.request.url.includes('googleapis') ||
