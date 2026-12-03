@@ -266,6 +266,11 @@ async function initializeFirebaseMessaging(){
                 const body = notification.body || data.body || 'وصلك إشعار جديد';
                 showToast(`📢 ${title}: ${body}`, 'warning');
             });
+            if(typeof messaging.onTokenRefresh === 'function'){
+                messaging.onTokenRefresh(async()=>{
+                    if(driverData && Notification.permission === 'granted') await updateDriverFcmToken(messaging);
+                });
+            }
             return messaging;
         })().catch(error=>{
             messagingSetupPromise = null;
@@ -290,6 +295,35 @@ async function updateDriverFcmToken(messaging){
     });
     driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
     localStorage.setItem('driver_data', JSON.stringify(driverData));
+    await subscribeToAreaTopic(messaging, driverData.area);
+}
+
+function getAreaTopic(area){
+    const normalized = String(area || '').trim().replace(/\s+/g, ' ');
+    if(!normalized) throw new Error('Area is required');
+    const encoded = encodeURIComponent(normalized).replace(/[!'()*]/g, char =>
+        '%' + char.charCodeAt(0).toString(16).toUpperCase()
+    );
+    return 'area_' + encoded;
+}
+
+async function subscribeToAreaTopic(messaging, area){
+    const topic = getAreaTopic(area);
+    if(typeof messaging.subscribeToTopic !== 'function'){
+        console.warn('Firebase Web Messaging does not expose direct topic subscription');
+        return false;
+    }
+    await messaging.subscribeToTopic(topic);
+    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
+        fcmAreaTopic: topic
+    });
+}
+
+async function unsubscribeFromAreaTopic(messaging, area){
+    const topic = getAreaTopic(area);
+    if(typeof messaging.unsubscribeFromTopic === 'function'){
+        await messaging.unsubscribeFromTopic(topic);
+    }
 }
 
 function listenToDriverUpdates(){

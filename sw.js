@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v3'; // غيرنا الإصدار عشان المتصفح يحدث الكاش فوراً
+const CACHE_NAME = 'teer-driver-v4'; // غيرنا الإصدار عشان المتصفح يحدث الكاش فوراً
 const urlsToCache = [
   './index.html',
   './manifest.json',
