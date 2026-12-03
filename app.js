@@ -14,8 +14,7 @@ let adminMsgsCache = {};
 let driverNotifListener = null;
 let customerProfileCache = {};
 let blacklistCache = {};
-const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
-let messagingSetupPromise = null;
+let pendingNotificationOrderId = new URLSearchParams(location.search).get('orderId');
 let serviceWorkerRegistrationPromise = null;
 
 function applyTheme(theme){
@@ -232,14 +231,24 @@ function startApp(){
     listenToDriverUpdates();
     listenToAdminMessages();
     listenToDriverNotifications();
-    initializeFirebaseMessaging()
-        .then(messaging=>{
-            if(messaging && Notification.permission === 'granted') return updateDriverFcmToken(messaging);
-        })
+    identifyDriverWithOneSignal()
         .catch(error=>{
-            console.error('Failed to initialize Firebase messaging:', error);
-            showToast('تعذر تجهيز إشعارات الطلبات', 'error');
+            console.error('Failed to identify driver with OneSignal:', error);
         });
+}
+
+function getDriverOneSignalExternalId(){
+    if(!driverData || !driverData.area || !driverData.key) throw new Error('A signed-in driver is required for OneSignal');
+    return `driver:${encodeURIComponent(String(driverData.area))}:${encodeURIComponent(String(driverData.key))}`;
+}
+
+async function identifyDriverWithOneSignal(){
+    const OneSignal = await window.OneSignalReady;
+    await OneSignal.login(getDriverOneSignalExternalId());
+    await OneSignal.User.addTags({
+        driver_area: String(driverData.area),
+        driver_role: String(driverData.role || '')
+    });
 }
 
 function registerAppServiceWorker(){
@@ -251,79 +260,6 @@ function registerAppServiceWorker(){
         });
     }
     return serviceWorkerRegistrationPromise;
-}
-
-async function initializeFirebaseMessaging(){
-    if(!messagingSetupPromise){
-        messagingSetupPromise = (async()=>{
-            if(!('Notification' in window) || !firebase.messaging || !await firebase.messaging.isSupported()) return null;
-            await registerAppServiceWorker();
-            const messaging = firebase.messaging();
-            messaging.onMessage(payload=>{
-                const notification = payload.notification || {};
-                const data = payload.data || {};
-                const title = notification.title || data.title || 'طلب جديد';
-                const body = notification.body || data.body || 'وصلك إشعار جديد';
-                showToast(`📢 ${title}: ${body}`, 'warning');
-            });
-            if(typeof messaging.onTokenRefresh === 'function'){
-                messaging.onTokenRefresh(async()=>{
-                    if(driverData && Notification.permission === 'granted') await updateDriverFcmToken(messaging);
-                });
-            }
-            return messaging;
-        })().catch(error=>{
-            messagingSetupPromise = null;
-            throw error;
-        });
-    }
-    return messagingSetupPromise;
-}
-
-async function updateDriverFcmToken(messaging){
-    if(!driverData || !driverData.area || !driverData.key) throw new Error('A signed-in driver is required to save the FCM token');
-    const serviceWorkerRegistration = await registerAppServiceWorker();
-    const token = await messaging.getToken({
-        vapidKey: FCM_VAPID_KEY,
-        serviceWorkerRegistration
-    });
-    if(!token) throw new Error('Firebase did not return an FCM token');
-    const updatedAt = Date.now();
-    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
-        fcmToken: token,
-        fcmTokenUpdatedAt: updatedAt
-    });
-    driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
-    localStorage.setItem('driver_data', JSON.stringify(driverData));
-    await subscribeToAreaTopic(messaging, driverData.area);
-}
-
-function getAreaTopic(area){
-    const normalized = String(area || '').trim().replace(/\s+/g, ' ');
-    if(!normalized) throw new Error('Area is required');
-    const encoded = encodeURIComponent(normalized).replace(/[!'()*]/g, char =>
-        '%' + char.charCodeAt(0).toString(16).toUpperCase()
-    );
-    return 'area_' + encoded;
-}
-
-async function subscribeToAreaTopic(messaging, area){
-    const topic = getAreaTopic(area);
-    if(typeof messaging.subscribeToTopic !== 'function'){
-        console.warn('Firebase Web Messaging does not expose direct topic subscription');
-        return false;
-    }
-    await messaging.subscribeToTopic(topic);
-    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
-        fcmAreaTopic: topic
-    });
-}
-
-async function unsubscribeFromAreaTopic(messaging, area){
-    const topic = getAreaTopic(area);
-    if(typeof messaging.unsubscribeFromTopic === 'function'){
-        await messaging.unsubscribeFromTopic(topic);
-    }
 }
 
 function listenToDriverUpdates(){
@@ -379,8 +315,27 @@ function listenToOrders(){
         updateStats();
         updateWallet();
         checkNewOrdersAlert();
+        focusNotificationOrder();
         if(currentActionOrderId && allOrdersCache[currentActionOrderId]){
             updateOrderActionScreen(currentActionOrderId);
+        }
+    });
+}
+
+function focusNotificationOrder(){
+    if(!pendingNotificationOrderId || !driverData) return;
+    const orderId = pendingNotificationOrderId;
+    pendingNotificationOrderId = null;
+    history.replaceState(null, '', location.pathname + location.hash);
+    currentFilter = 'all';
+    renderOrders();
+    switchPage('home');
+    requestAnimationFrame(()=>{
+        const orderCard = $id('new-order-' + encodeURIComponent(orderId));
+        if(orderCard){
+            orderCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }else{
+            showToast('تم فتح التطبيق. تحقق من الطلب الجديد في القائمة', 'info');
         }
     });
 }
@@ -471,6 +426,11 @@ function getOrdersByStatus(status){
         if(!o.isShipping && getDriverType() === 'shipping') return;
         const orderArea = o.customerArea || o.from;
         if(orderArea && orderArea !== area) return;
+        if(status === 'new' && (o.driverId || o.driverKey || o.driverPhone)){
+            const assignedToDriver = (o.driverId || o.driverKey) === driverData.key ||
+                o.driverPhone === driverData.phone;
+            if(!assignedToDriver) return;
+        }
         if(!orderBelongsToDriver(o)) return;
         if(status === 'new' && o.status !== 'ready_for_driver') return;
         if(status === 'active' && o.status !== 'active') return;
@@ -906,7 +866,7 @@ function renderNewOrderCard(o){
         detailsHtml = `<div class="order-detail-row"><i class="fas fa-list"></i><span>تفاصيل: <b>${o.details||'-'}</b></span></div><div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>عنوان: <b>${o.to||'-'}</b></span></div>`;
     }
     const imagesHtml = buildImagesPreviewHtml(o);
-    return `<div class="order-card new-order" style="--oc:${color}">
+    return `<div id="new-order-${encodeURIComponent(o.id)}" class="order-card new-order" style="--oc:${color}">
         <div class="order-top">
             <div class="order-type-block">
                 <div class="order-icon" style="background:${color}"><i class="fas ${icon}"></i></div>
@@ -1114,15 +1074,27 @@ async function requestNotifPermission(){
     if(!('Notification' in window)){ showToast('المتصفح مش بيدعم الإشعارات','error'); return; }
     if(!driverData || !driverData.area || !driverData.key){ showToast('سجّل الدخول أولاً لتفعيل إشعارات الطلبات','error'); return; }
     try{
-        const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-        if(perm !== 'granted'){ showToast('لازم توافق على الإشعارات','error'); return; }
-        const messaging = await initializeFirebaseMessaging();
-        if(!messaging){ showToast('الإشعارات غير مدعومة في هذا المتصفح','error'); return; }
-        await updateDriverFcmToken(messaging);
+        const OneSignal = await window.OneSignalReady;
+        if(!OneSignal.Notifications.isPushSupported()){
+            showToast('الإشعارات غير مدعومة في هذا المتصفح','error');
+            return;
+        }
+        if(!OneSignal.Notifications.permission) await OneSignal.Notifications.requestPermission();
+        if(!OneSignal.Notifications.permission){
+            showToast('لازم توافق على الإشعارات من إعدادات المتصفح','error');
+            return;
+        }
+        await OneSignal.login(getDriverOneSignalExternalId());
+        await OneSignal.User.PushSubscription.optIn();
+        await OneSignal.User.addTags({
+            driver_area: String(driverData.area),
+            driver_role: String(driverData.role || '')
+        });
+        if(!OneSignal.User.PushSubscription.optedIn) throw new Error('OneSignal push subscription is not active');
         showToast('✅ تم تفعيل إشعارات الطلبات','success');
         if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅';
     }catch(error){
-        console.error('Failed to enable push notifications:', error);
+        console.error('Failed to enable OneSignal push notifications:', error);
         showToast('تعذر تفعيل إشعارات الطلبات. تحقق من الاتصال وحاول مجدداً', 'error');
     }
 }
@@ -1141,21 +1113,22 @@ function openWhatsappSupport(){
 }
 function logout(){
     showConfirm('fa-sign-out-alt','تسجيل الخروج','هل أنت متأكد إنك عايز تخرج من حسابك؟',()=>{
-        const tokenRef = driverData && driverData.area && driverData.key && driverData.fcmToken
-            ? db.ref(`providers/${driverData.area}/${driverData.key}`)
-            : null;
-        const clearToken = tokenRef ? tokenRef.update({ fcmToken: null, fcmTokenUpdatedAt: null }) : Promise.resolve();
-        clearToken
+        window.OneSignalReady
+            .then(OneSignal=>OneSignal.logout())
             .catch(error=>{
-                console.error('Failed to remove the signed-out driver FCM token:', error);
-                showToast('تعذر حذف ربط الإشعارات من الحساب', 'error');
+                console.error('Failed to unlink the signed-out driver from OneSignal:', error);
+                showToast('تعذر فصل الإشعارات عن الحساب', 'error');
             })
             .then(()=>{
                 localStorage.removeItem('driver_data');
                 location.reload();
-            });
+            })
     });
 }
 document.addEventListener('visibilitychange', ()=>{
-    if(!document.hidden){ renderOrders(); updateStats(); updateWallet(); }
+    if(!document.hidden){
+        renderOrders();
+        updateStats();
+        updateWallet();
+    }
 });

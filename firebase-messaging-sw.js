@@ -15,21 +15,43 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-    // عرض الإشعارات تتم مركزيًا من حدث push في sw.js،
-    // حتى تعمل الرسائل دون فتح التطبيق أو المتصفح.
-    return;
+    if (payload.notification) return;
+    const data = payload.data || {};
+    const orderId = data.orderId || '';
+    const title = data.title || '🛵 طلب جديد';
+    const body = data.body || 'لديك طلب توصيل جديد بانتظار القبول.';
+    const url = data.url || `./index.html${orderId ? `?orderId=${encodeURIComponent(orderId)}` : ''}`;
+
+    return self.registration.showNotification(title, {
+        body,
+        icon: new URL('./icon-192.png', self.registration.scope).href,
+        badge: new URL('./icon-192.png', self.registration.scope).href,
+        tag: data.tag || `teer-${orderId || 'new-order'}`,
+        requireInteraction: true,
+        dir: 'rtl',
+        lang: 'ar',
+        data: { url, orderId }
+    });
 });
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
     const rawUrl = (event.notification.data && event.notification.data.url) || './index.html';
-    const targetUrl = new URL(rawUrl, self.location.origin).href;
+    const requestedUrl = new URL(rawUrl, self.registration.scope);
+    const targetUrl = requestedUrl.origin === self.location.origin
+        ? requestedUrl.href
+        : new URL('./index.html', self.registration.scope).href;
 
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
-            const existingClient = clientsList.find((client) => client.url.startsWith(targetUrl));
+            const existingClient = clientsList.find((client) =>
+                client.url.startsWith(self.registration.scope)
+            );
             if (existingClient) {
-                return existingClient.focus();
+                const navigation = typeof existingClient.navigate === 'function'
+                    ? existingClient.navigate(targetUrl)
+                    : Promise.resolve();
+                return Promise.resolve(navigation).then(() => existingClient.focus());
             }
             return self.clients.openWindow(targetUrl);
         })
