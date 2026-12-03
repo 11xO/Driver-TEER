@@ -33,7 +33,8 @@ jobs:
           mkdir -p dist/partials
           cp index.html app.js components-loader.js styles.css manifest.json sw.js firebase-messaging-sw.js logo.png icon-192.png icon-512.png dist/
           cp -R partials/. dist/partials/
-          cp public/OneSignalSDKWorker.js dist/OneSignalSDKWorker.js
+          mkdir -p dist/onesignal
+          cp public/onesignal/OneSignalSDKWorker.js dist/onesignal/OneSignalSDKWorker.js
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
