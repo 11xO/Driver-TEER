@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v5';
+const CACHE_NAME = 'teer-driver-v6';
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -90,19 +90,19 @@ self.addEventListener('message', event => {
   }
 });
 
-function parsePushPayload(payload){
-  if(!payload) return {};
-  if(typeof payload === 'string'){
-    try{
+function parsePushPayload(payload) {
+  if (!payload) return {};
+  if (typeof payload === 'string') {
+    try {
       return JSON.parse(payload);
-    }catch(error){
+    } catch (error) {
       return { data: { title: 'طلب جديد', body: payload } };
     }
   }
   return payload;
 }
 
-function showPushNotification(payload){
+function showPushNotification(payload) {
   const notification = payload.notification || {};
   const data = payload.data || {};
   const title = notification.title || data.title || payload.title || '🛵 طلب جديد';
@@ -124,20 +124,19 @@ function showPushNotification(payload){
   });
 }
 
-self.addEventListener('push', event=>{
+self.addEventListener('push', event => {
   let payload = {};
 
-  if(event.data){
-    try{
+  if (event.data) {
+    try {
       payload = parsePushPayload(event.data.text());
-    }catch(error){
+    } catch (error) {
       console.error('Failed to read push payload:', error);
     }
   }
 
-  // Firebase يعرض payload.notification تلقائيًا؛
-  // نعرض يدويًا رسائل data-only فقط لتجنب إشعارين مكررّين.
-  if(payload.notification) return;
+  // لو Firebase بعت notification جاهزة، سيب مكتبة Firebase تعرضها، ولو data-only اعرضها يدوياً
+  if (payload.notification) return;
 
   event.waitUntil(showPushNotification(payload));
 });
