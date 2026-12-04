@@ -1,0 +1,16 @@
+<div class="login-screen" id="loginSection" style="display:none">
+    <div class="login-card">
+        <div class="login-logo"><img src="./logo.png" alt="TEER"></div>
+        <div class="login-title">أهلاً يا كابتن 👋</div>
+        <div class="login-sub">سجل دخولك وابدأ شغلك</div>
+        <div class="inp-wrap">
+            <button type="button" class="area-trigger-btn" id="areaTriggerBtn" onclick="openAreaPicker()">
+                <span id="areaTriggerLabel">📍 اختر منطقتك...</span>
+            </button>
+            <i class="fas fa-map-marker-alt" style="position:absolute;right:18px;top:50%;transform:translateY(-50%);color:var(--text-muted);font-size:15px;pointer-events:none"></i>
+        </div>
+        <div class="inp-wrap"><input type="tel" id="phoneInput" placeholder="رقم موبايلك (11 رقم)" maxlength="11"><i class="fas fa-mobile-alt"></i></div>
+        <div class="inp-wrap"><input type="password" id="codeInput" placeholder="كود الدخول" maxlength="6"><i class="fas fa-lock"></i></div>
+        <button class="btn-main" onclick="driverLogin()"><i class="fas fa-sign-in-alt"></i> دخول</button>
+    </div>
+</div>

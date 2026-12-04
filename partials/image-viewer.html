@@ -1,0 +1,10 @@
+<div class="image-viewer-screen" id="imageViewerScreen" style="position:fixed;top:0;left:0;right:0;bottom:0;background:#090d16;z-index:8200;transform:translateX(100%);transition:transform .4s;display:flex;flex-direction:column">
+    <div style="padding:12px 14px;background:rgba(6,182,212,.2);display:flex;align-items:center;gap:10px">
+        <button onclick="closeImageViewer()" style="width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:15px;cursor:pointer"><i class="fas fa-arrow-right"></i></button>
+        <div style="flex:1"><div style="font-size:16px;font-weight:900;color:#fff" id="imageViewerTitle">عرض الصورة</div><div style="font-size:11.5px;color:rgba(255,255,255,.8);margin-top:2px">اضغط الصورة للتكبير</div></div>
+    </div>
+    <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px">
+        <img id="imageViewerImg" src="" alt="" style="max-width:100%;max-height:100%;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.8);width:100%;object-fit:contain">
+    </div>
+    <div style="padding:12px 20px;background:rgba(9,13,22,.98);border-top:1px solid rgba(255,255,255,.1);text-align:center;color:#fff;font-size:13px;font-weight:900" id="imageViewerCaption">-</div>
+</div>

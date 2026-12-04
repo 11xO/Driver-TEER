@@ -1,0 +1,17 @@
+<div class="order-action-screen" id="orderActionScreen" style="position:fixed;top:0;left:0;right:0;bottom:0;background:#090d16;z-index:8001;transform:translateY(100%);transition:transform .4s;overflow-y:auto;display:flex;flex-direction:column">
+    <div style="padding:12px 14px;background:rgba(139,92,246,.2);display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:10">
+        <button onclick="closeOrderActions()" style="width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.15);color:#fff;font-size:15px;cursor:pointer"><i class="fas fa-arrow-right"></i></button>
+        <div style="flex:1"><div style="font-size:16px;font-weight:900;color:#fff" id="orderActionTitle">تفاصيل الطلب</div><div style="font-size:11.5px;color:rgba(255,255,255,.8);margin-top:2px" id="orderActionSub">-</div></div>
+        <a class="detail-call-btn" id="orderActionCallBtn" href="tel:" style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#25D366,#128C7E);border:none;color:#fff;font-size:15px;display:flex;align-items:center;justify-content:center;text-decoration:none"><i class="fas fa-phone"></i></a>
+    </div>
+    <div id="orderActionBody" style="flex:1;overflow-y:auto;padding:12px"></div>
+    <div id="pharmacyWaitingBox" class="pharmacy-waiting-box" style="display:none;margin:12px;padding:16px;background:rgba(245,158,11,.2);border:1.5px dashed rgba(245,158,11,.6);border-radius:14px;display:flex;align-items:center;gap:14px">
+        <div style="width:50px;height:50px;border-radius:15px;background:linear-gradient(135deg,#f59e0b,#d97706);display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff">⏳</div>
+        <div style="flex:1"><div style="font-size:14px;font-weight:900;color:#fbbf24;margin-bottom:4px">في انتظار سعر الصيدلية</div><div style="font-size:11.5px;color:#fde047;font-weight:600">الصيدلية بتراجع الروشتة وتحدد السعر</div></div>
+    </div>
+    <div id="pharmacyPriceBadge" class="pharmacy-price-badge" style="display:none;margin:12px;padding:14px 16px;background:rgba(16,185,129,.15);border:1.5px solid rgba(16,185,129,.5);border-radius:14px;display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:12.5px;color:#7dd3fc;font-weight:700">💰 سعر الصيدلية</div>
+        <div style="font-size:24px;font-weight:900;color:#34d399" id="pharmacyPriceValue">0 ج</div>
+    </div>
+    <div id="orderActionButtons" style="padding:12px;border-top:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:8px;background:#090d16"></div>
+</div>
