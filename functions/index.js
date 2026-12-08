@@ -1,13 +1,10 @@
 const { onValueWritten } = require("firebase-functions/v2/database");
-const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 
 admin.initializeApp({
   databaseURL: "https://family-4ff2a-default-rtdb.firebaseio.com",
 });
 
-const oneSignalRestApiKey = defineSecret("ONESIGNAL_REST_API_KEY");
-const ONE_SIGNAL_APP_ID = "77716b51-1e04-4dc1-ab94-6ebe49258ac9";
 const DRIVER_APP_URL = "https://11xo.github.io/Driver-TEER/";
 
 function getOrderCategory(order) {
@@ -36,65 +33,8 @@ function driverCanReceiveOrder(driver, orderCategory) {
   return ["market", "pharma", "grocery", "custom"].includes(orderCategory);
 }
 
-function driverIsAvailable(driver) {
-  // Match these flags to the availability field written by the driver app/admin.
-  return (
-    driver.isOnline === true ||
-    driver.available === true ||
-    driver.isAvailable === true ||
-    driver.status === "online" ||
-    driver.status === "available"
-  );
-}
-
-function getDriverExternalId(area, key) {
-  return `driver:${encodeURIComponent(String(area))}:${encodeURIComponent(String(key))}`;
-}
-
-async function getAssignedRecipients(area, driverId, driverPhone) {
-  // Driver records currently use providers/{area}/{key}; adjust this lookup if the schema changes.
-  const providersRef = admin.database().ref("providers");
-  const snapshot = area
-    ? await providersRef.child(area).get()
-    : await providersRef.get();
-  const recipients = [];
-
-  function findInArea(areaSnapshot, areaKey) {
-    areaSnapshot.forEach((driverSnapshot) => {
-      const driver = driverSnapshot.val();
-      if (!driver) return;
-      const matches = driverId
-        ? driverSnapshot.key === driverId || String(driver.id || "") === driverId
-        : String(driver.phone || "") === driverPhone;
-      if (!matches) return;
-
-      recipients.push(getDriverExternalId(areaKey, driverSnapshot.key));
-      return true;
-    });
-  }
-
-  if (area) {
-    if (snapshot.exists()) findInArea(snapshot, area);
-  } else {
-    snapshot.forEach((areaSnapshot) => {
-      findInArea(areaSnapshot, areaSnapshot.key);
-      return recipients.length > 0;
-    });
-  }
-
-  return recipients;
-}
-
-async function getDriverRecipients(order) {
+async function getDriverTokens(order) {
   const area = String(order.customerArea || order.area || order.from || "");
-  const driverId = String(
-    order.driverId || order.driverKey || order.assignedDriverId || ""
-  );
-  const driverPhone = String(order.driverPhone || "");
-
-  if (driverId || driverPhone) {
-    return getAssignedRecipients(area, driverId, driverPhone);
-  }
   if (!area) {
     console.warn("لا توجد منطقة للطلب، تعذر تحديد السائقين المتاحين.");
     return [];
@@ -104,20 +44,20 @@ async function getDriverRecipients(order) {
   if (!snapshot.exists()) return [];
 
   const orderCategory = getOrderCategory(order);
-  const recipients = [];
+  const tokens = [];
   snapshot.forEach((driverSnapshot) => {
     const driver = driverSnapshot.val();
     if (
       !driver ||
-      !driverIsAvailable(driver) ||
-      !driverCanReceiveOrder(driver, orderCategory)
+      !driver.fcmToken ||
+      (driver.role && !driverCanReceiveOrder(driver, orderCategory))
     ) {
       return;
     }
 
-    recipients.push(getDriverExternalId(area, driverSnapshot.key));
+    tokens.push({ token: String(driver.fcmToken), ref: driverSnapshot.ref });
   });
-  return Array.from(new Set(recipients));
+  return tokens;
 }
 
 function getAssignedIdentity(order) {
@@ -141,53 +81,47 @@ function getNotificationDetails(order, orderId) {
   };
 }
 
-async function sendOneSignalNotifications(order, orderId) {
-  const recipients = await getDriverRecipients(order);
+async function sendFcmNotifications(order, orderId) {
+  const recipients = await getDriverTokens(order);
   if (recipients.length === 0) {
-    console.log("لا يوجد سائق مستهدف لديه اشتراك OneSignal لهذا الطلب.");
+    console.log("لا يوجد سائق في منطقة الطلب لديه FCM token.");
     return;
   }
 
   const details = getNotificationDetails(order, orderId);
-  for (let index = 0; index < recipients.length; index += 20000) {
-    const externalIds = recipients.slice(index, index + 20000);
-    const response = await fetch("https://api.onesignal.com/notifications", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Key ${oneSignalRestApiKey.value()}`,
-      },
-      body: JSON.stringify({
-        app_id: ONE_SIGNAL_APP_ID,
-        target_channel: "push",
-        include_aliases: { external_id: externalIds },
-        headings: { ar: details.title },
-        contents: { ar: details.body },
+  for (let index = 0; index < recipients.length; index += 500) {
+    const batch = recipients.slice(index, index + 500);
+    const result = await admin.messaging().sendEachForMulticast({
+      tokens: batch.map((recipient) => recipient.token),
+      data: {
+        title: details.title,
+        body: details.body,
+        orderId: String(orderId),
+        area: details.area,
+        destination: details.destination,
         url: `${DRIVER_APP_URL}?orderId=${encodeURIComponent(String(orderId))}`,
-        chrome_web_icon: `${DRIVER_APP_URL}icon-192.png`,
-        data: {
-          orderId: String(orderId),
-          area: details.area,
-          destination: details.destination,
+        tag: `teer-${orderId}`,
+      },
+      webpush: {
+        fcmOptions: {
+          link: `${DRIVER_APP_URL}?orderId=${encodeURIComponent(String(orderId))}`,
         },
-      }),
+      },
     });
 
-    const responseText = await response.text();
-    if (!response.ok) {
-      throw new Error(
-        `OneSignal request failed (${response.status}): ${responseText.slice(0, 1000)}`
-      );
+    const invalidTokenUpdates = {};
+    result.responses.forEach((response, responseIndex) => {
+      const code = response.error && response.error.code;
+      if (!response.success && (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token")) {
+        invalidTokenUpdates["fcmToken"] = null;
+        invalidTokenUpdates["fcmTokenUpdatedAt"] = null;
+        batch[responseIndex].ref.update(invalidTokenUpdates).catch((error) => {
+          console.error("Failed to remove invalid FCM token:", error);
+        });
+      }
     }
-
-    const result = responseText ? JSON.parse(responseText) : {};
-    if (result.errors) {
-      console.error("OneSignal accepted the request with errors:", result.errors);
-    } else if (!result.id) {
-      console.warn("OneSignal returned no message ID; no subscribed endpoint may match.");
-    } else {
-      console.log(`OneSignal accepted order notification ${result.id}.`);
-    }
+    );
+    console.log(`Sent ${result.successCount}/${batch.length} order notifications for area ${details.area}.`);
   }
 }
 
@@ -195,7 +129,6 @@ exports.sendOrderNotification = onValueWritten(
   {
     ref: "/orders/{orderId}",
     region: "us-central1",
-    secrets: [oneSignalRestApiKey],
   },
   async (event) => {
     const before = event.data.before.val();
@@ -211,6 +144,6 @@ exports.sendOrderNotification = onValueWritten(
       before && before.status !== "ready_for_driver" && currentIdentity === "|";
     if (!isNewOrder && !isNewlyAssigned && !becameAvailable) return;
 
-    await sendOneSignalNotifications(order, event.params.orderId);
+    await sendFcmNotifications(order, event.params.orderId);
   }
 );

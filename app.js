@@ -17,6 +17,9 @@ let blacklistCache = {};
 const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
 let messagingSetupPromise = null;
 let serviceWorkerRegistrationPromise = null;
+let directNotifListener = null;
+const seenDirectNotifications = new Set();
+const ONESIGNAL_APP_ID = '77716b51-1e04-4dc1-ab94-6ebe49258ac9';
 
 function applyTheme(theme){
     const light = theme === 'light';
@@ -232,6 +235,10 @@ function startApp(){
     listenToDriverUpdates();
     listenToAdminMessages();
     listenToDriverNotifications();
+    listenToDirectOrderNotifications();
+    initializeOneSignalForDriver();
+    // New orders use the direct RTDB channel; FCM remains only as legacy code.
+    return;
     initializeFirebaseMessaging()
         .then(messaging=>{
             if(messaging && Notification.permission === 'granted') return updateDriverFcmToken(messaging);
@@ -240,6 +247,19 @@ function startApp(){
             console.error('Failed to initialize Firebase messaging:', error);
             showToast('تعذر تجهيز إشعارات الطلبات', 'error');
         });
+}
+
+function initializeOneSignalForDriver(){
+    if(!driverData?.key || !window.OneSignalDeferred) return;
+    window.OneSignalDeferred.push(async function(OneSignal){
+        try{
+            const externalId = `driver:${driverData.key}`;
+            await OneSignal.login(externalId);
+            await OneSignal.User.addTags({ area: String(driverData.area || 'all'), role: 'driver' });
+        }catch(error){
+            console.warn('OneSignal driver registration failed:', error);
+        }
+    });
 }
 
 function registerAppServiceWorker(){
@@ -318,6 +338,32 @@ function listenToDriverNotifications(){
     });
 }
 
+// Direct app-to-app notifications over the shared Firebase Realtime Database.
+function listenToDirectOrderNotifications(){
+    if(!driverData || !driverData.area) return;
+    if(directNotifListener) db.ref(`driver_notifications/${driverData.area}`).off('value', directNotifListener);
+    directNotifListener = db.ref(`driver_notifications/${driverData.area}`).on('value', snap=>{
+        snap.forEach(child=>{
+            const notification = child.val();
+            const key = child.key || notification?.id;
+            if(!notification || notification.status === 'dismissed' || !key || seenDirectNotifications.has(key)) return;
+            seenDirectNotifications.add(key);
+            showDirectOrderNotification(notification);
+        });
+    });
+}
+
+function showDirectOrderNotification(notification){
+    const title = notification.title || 'طلب جديد';
+    const body = notification.body || 'وصلك طلب جديد';
+    showToast(`📢 ${title}: ${body}`, 'warning');
+    if(!('Notification' in window) || Notification.permission !== 'granted') return;
+    registerAppServiceWorker().then(registration=>{
+        const target = registration.active || registration.waiting || registration.installing;
+        target?.postMessage({ type: 'SHOW_DIRECT_NOTIFICATION', notification: { title, body, orderId: notification.orderId || notification.id } });
+    }).catch(error=>console.warn('Direct notification display failed:', error));
+}
+
 function switchPage(page){
     document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(n=>n.classList.remove('active'));
@@ -380,6 +426,9 @@ function getOrderFilterType(o){
     if(type.includes('اطلب أي حاجة') || type.includes('مخصصة') || o.orderType === 'custom') return 'custom';
     return 'other';
 }
+function getOrderArea(o){
+    return String((o && (o.customerArea || o.area || o.from)) || '').trim();
+}
 function orderBelongsToDriver(o){
     if(!o || !driverData) return false;
     const type = getDriverType();
@@ -435,8 +484,8 @@ function getOrdersByStatus(status){
         if(!o) return;
         if(o.isShipping && getDriverType() !== 'shipping') return;
         if(!o.isShipping && getDriverType() === 'shipping') return;
-        const orderArea = o.customerArea || o.from;
-        if(orderArea && orderArea !== area) return;
+        const orderArea = getOrderArea(o);
+        if(!orderArea || orderArea !== String(area || '').trim()) return;
         if(!orderBelongsToDriver(o)) return;
         if(status === 'new' && o.status !== 'ready_for_driver') return;
         if(status === 'active' && o.status !== 'active') return;
@@ -1082,6 +1131,10 @@ async function requestNotifPermission(){
     try{
         const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
         if(perm !== 'granted'){ showToast('لازم توافق على الإشعارات','error'); return; }
+        await registerAppServiceWorker();
+        showToast('تم تفعيل إشعارات الطلبات المباشرة','success');
+        if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅';
+        return;
         const messaging = await initializeFirebaseMessaging();
         if(!messaging){ showToast('الإشعارات غير مدعومة في هذا المتصفح','error'); return; }
         await updateDriverFcmToken(messaging);

@@ -99,3 +99,20 @@ self.addEventListener('message', event => {
     });
   }
 });
+
+// Direct RTDB notifications are forwarded from the driver page to this worker.
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'SHOW_DIRECT_NOTIFICATION') return;
+  const notification = event.data.notification || {};
+  event.waitUntil(self.registration.showNotification(notification.title || 'طلب جديد', {
+    body: notification.body || 'عندك طلب جديد',
+    icon: './icon-192.png',
+    badge: './icon-192.png',
+    tag: `teer-order-${notification.orderId || Date.now()}`,
+    requireInteraction: true,
+    vibrate: [200, 100, 200],
+    dir: 'rtl',
+    lang: 'ar',
+    data: { url: './index.html', orderId: notification.orderId },
+  }));
+});

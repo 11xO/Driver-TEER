@@ -1,0 +1,8 @@
+{
+  "appId": "com.teer.driver",
+  "appName": "TEER Driver",
+  "webDir": ".",
+  "server": {
+    "androidScheme": "https"
+  }
+}
