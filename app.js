@@ -17,9 +17,6 @@ let blacklistCache = {};
 const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
 let messagingSetupPromise = null;
 let serviceWorkerRegistrationPromise = null;
-let directNotifListener = null;
-const seenDirectNotifications = new Set();
-const ONESIGNAL_APP_ID = '77716b51-1e04-4dc1-ab94-6ebe49258ac9';
 
 function applyTheme(theme){
     const light = theme === 'light';
@@ -235,44 +232,14 @@ function startApp(){
     listenToDriverUpdates();
     listenToAdminMessages();
     listenToDriverNotifications();
-    listenToDirectOrderNotifications();
-    initializeOneSignalForDriver();
-}
-
-function initializeOneSignalForDriver(){
-    if(!driverData?.key) return;
-    if(window.TEERPushNotifications?.isNative()){
-        window.TEERPushNotifications.requestPermissionAndRegister().then(async granted=>{
-            if(!granted) return;
-            const pendingToken = localStorage.getItem('pending_driver_fcm_token');
-            if(pendingToken) await saveDriverFcmToken(pendingToken);
-            const pushyRegistration = await window.TEERPushy?.registerForArea(driverData.area);
-            if(pushyRegistration?.token) await saveDriverPushyToken(pushyRegistration.token, pushyRegistration.topic);
-        }).catch(error=>console.warn('Native push registration failed:', error));
-        return;
-    }
-    if(!window.OneSignalDeferred) return;
-    window.OneSignalDeferred.push(async function(OneSignal){
-        try{
-            const externalId = `driver:${driverData.key}`;
-            await OneSignal.login(externalId);
-            await OneSignal.User.addTags({ area: String(driverData.area || 'all'), role: 'driver' });
-        }catch(error){
-            console.warn('OneSignal driver registration failed:', error);
-        }
-    });
-}
-
-async function saveDriverPushyToken(token, topic){
-    if(!token || !driverData?.area || !driverData?.key) return;
-    const updatedAt = Date.now();
-    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
-        pushyToken: token,
-        pushyTopic: topic || null,
-        pushyTokenUpdatedAt: updatedAt
-    });
-    driverData = { ...driverData, pushyToken: token, pushyTopic: topic || null, pushyTokenUpdatedAt: updatedAt };
-    localStorage.setItem('driver_data', JSON.stringify(driverData));
+    initializeFirebaseMessaging()
+        .then(messaging=>{
+            if(messaging && Notification.permission === 'granted') return updateDriverFcmToken(messaging);
+        })
+        .catch(error=>{
+            console.error('Failed to initialize Firebase messaging:', error);
+            showToast('تعذر تجهيز إشعارات الطلبات', 'error');
+        });
 }
 
 function registerAppServiceWorker(){
@@ -289,7 +256,7 @@ function registerAppServiceWorker(){
 async function initializeFirebaseMessaging(){
     if(!messagingSetupPromise){
         messagingSetupPromise = (async()=>{
-            if(!('Notification' in window) || typeof firebase.messaging !== 'function' || !await firebase.messaging.isSupported()) return null;
+            if(!('Notification' in window) || !firebase.messaging || !await firebase.messaging.isSupported()) return null;
             await registerAppServiceWorker();
             const messaging = firebase.messaging();
             messaging.onMessage(payload=>{
@@ -325,47 +292,6 @@ async function updateDriverFcmToken(messaging){
     localStorage.setItem('driver_data', JSON.stringify(driverData));
 }
 
-async function saveDriverFcmToken(token){
-    if(!token) throw new Error('Firebase did not return an FCM token');
-    if(!driverData || !driverData.area || !driverData.key){
-        localStorage.setItem('pending_driver_fcm_token', token);
-        return;
-    }
-    const updatedAt = Date.now();
-    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
-        fcmToken: token,
-        fcmTokenUpdatedAt: updatedAt
-    });
-    driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
-    localStorage.setItem('driver_data', JSON.stringify(driverData));
-    localStorage.removeItem('pending_driver_fcm_token');
-}
-
-window.addEventListener('teer:fcm-token', event=>{
-    saveDriverFcmToken(event.detail?.token).catch(error=>{
-        console.error('Failed to save the Android FCM token:', error);
-        showToast('تعذر تسجيل الجهاز لاستقبال الإشعارات', 'error');
-    });
-});
-
-window.addEventListener('teer:push-notification', event=>{
-    const notification = event.detail || {};
-    const title = notification.title || 'طلب جديد';
-    const body = notification.body || notification.data?.body || 'وصلك طلب جديد';
-    showToast(`📢 ${title}: ${body}`, 'warning');
-});
-
-window.addEventListener('teer:push-action', event=>{
-    const orderId = event.detail?.notification?.data?.orderId;
-    if(!orderId) return;
-    switchPage('orders');
-    showToast(`تم فتح التطبيق لمتابعة الطلب رقم ${orderId}`, 'success');
-});
-
-window.addEventListener('teer:push-error', event=>{
-    console.error('Android push registration failed:', event.detail);
-});
-
 function listenToDriverUpdates(){
     if(!driverData || !driverData.area || !driverData.key) return;
     db.ref(`providers/${driverData.area}/${driverData.key}`).on('value', snap=>{
@@ -390,33 +316,6 @@ function listenToDriverNotifications(){
             }
         });
     });
-}
-
-// Direct app-to-app notifications over the shared Firebase Realtime Database.
-function listenToDirectOrderNotifications(){
-    if(!driverData || !driverData.area) return;
-    if(directNotifListener) db.ref(`driver_notifications/${driverData.area}`).off('value', directNotifListener);
-    directNotifListener = db.ref(`driver_notifications/${driverData.area}`).on('value', snap=>{
-        snap.forEach(child=>{
-            const notification = child.val();
-            const key = child.key || notification?.id;
-            if(!notification || notification.status === 'dismissed' || !key || seenDirectNotifications.has(key)) return;
-            seenDirectNotifications.add(key);
-            showDirectOrderNotification(notification);
-        });
-    });
-}
-
-function showDirectOrderNotification(notification){
-    const title = notification.title || 'طلب جديد';
-    const body = notification.body || 'وصلك طلب جديد';
-    showToast(`📢 ${title}: ${body}`, 'warning');
-    if(window.TEERPushNotifications?.isNative()) return;
-    if(!('Notification' in window) || Notification.permission !== 'granted') return;
-    registerAppServiceWorker().then(registration=>{
-        const target = registration.active || registration.waiting || registration.installing;
-        target?.postMessage({ type: 'SHOW_DIRECT_NOTIFICATION', notification: { title, body, orderId: notification.orderId || notification.id } });
-    }).catch(error=>console.warn('Direct notification display failed:', error));
 }
 
 function switchPage(page){
@@ -481,9 +380,6 @@ function getOrderFilterType(o){
     if(type.includes('اطلب أي حاجة') || type.includes('مخصصة') || o.orderType === 'custom') return 'custom';
     return 'other';
 }
-function getOrderArea(o){
-    return String((o && (o.customerArea || o.area || o.from)) || '').trim();
-}
 function orderBelongsToDriver(o){
     if(!o || !driverData) return false;
     const type = getDriverType();
@@ -539,8 +435,8 @@ function getOrdersByStatus(status){
         if(!o) return;
         if(o.isShipping && getDriverType() !== 'shipping') return;
         if(!o.isShipping && getDriverType() === 'shipping') return;
-        const orderArea = getOrderArea(o);
-        if(!orderArea || orderArea !== String(area || '').trim()) return;
+        const orderArea = o.customerArea || o.from;
+        if(orderArea && orderArea !== area) return;
         if(!orderBelongsToDriver(o)) return;
         if(status === 'new' && o.status !== 'ready_for_driver') return;
         if(status === 'active' && o.status !== 'active') return;
@@ -1181,33 +1077,14 @@ function showSuccess(title, msg){
 function closeSuccess(){ $id('successOverlay').classList.remove('show'); $id('successModal').classList.remove('show'); }
 
 async function requestNotifPermission(){
+    if(!('Notification' in window)){ showToast('المتصفح مش بيدعم الإشعارات','error'); return; }
     if(!driverData || !driverData.area || !driverData.key){ showToast('سجّل الدخول أولاً لتفعيل إشعارات الطلبات','error'); return; }
     try{
-        if(window.TEERPushNotifications?.isNative()){
-            const granted = await window.TEERPushNotifications.requestPermissionAndRegister();
-            if(!granted){ showToast('لازم توافق على الإشعارات من إعدادات الهاتف','error'); return; }
-            const pendingToken = localStorage.getItem('pending_driver_fcm_token');
-            if(pendingToken) await saveDriverFcmToken(pendingToken);
-            showToast('✅ تم تفعيل إشعارات الطلبات على الجهاز','success');
-            if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅';
-            return;
-        }
-        if(!('Notification' in window)){ showToast('المتصفح مش بيدعم الإشعارات','error'); return; }
-        let perm = Notification.permission;
-        if(perm !== 'granted' && window.OneSignalDeferred){
-            perm = await new Promise((resolve, reject)=>window.OneSignalDeferred.push(async OneSignal=>{
-                try{
-                    await OneSignal.Notifications.requestPermission();
-                    resolve(Notification.permission);
-                }catch(error){ reject(error); }
-            }));
-        }else if(perm !== 'granted'){
-            perm = await Notification.requestPermission();
-        }
+        const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
         if(perm !== 'granted'){ showToast('لازم توافق على الإشعارات','error'); return; }
-        await registerAppServiceWorker();
         const messaging = await initializeFirebaseMessaging();
-        if(messaging) await updateDriverFcmToken(messaging);
+        if(!messaging){ showToast('الإشعارات غير مدعومة في هذا المتصفح','error'); return; }
+        await updateDriverFcmToken(messaging);
         showToast('✅ تم تفعيل إشعارات الطلبات','success');
         if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅';
     }catch(error){
@@ -1216,17 +1093,11 @@ async function requestNotifPermission(){
     }
 }
 function updateNotifStatus(){
-    if(window.TEERPushNotifications?.isNative()){
-        window.TEERPushNotifications.hasPermission().then(granted=>{
-            if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = granted ? 'مفعّلة ✅' : 'غير مفعّلة';
-        }).catch(error=>console.warn('Could not check Android notification permission:', error));
-        return;
-    }
     if(!('Notification' in window)) return;
     if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = Notification.permission === 'granted' ? 'مفعّلة ✅' : 'غير مفعّلة';
 }
 
-if (!window.TEERPushNotifications?.isNative() && 'serviceWorker' in navigator) {
+if ('serviceWorker' in navigator) {
     registerAppServiceWorker().catch(error=>console.error('Failed to register service worker:', error));
 }
 function openWhatsappSupport(){
