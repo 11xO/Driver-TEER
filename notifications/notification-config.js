@@ -4,7 +4,7 @@
     const ASSETS = Object.freeze({
         icon: './icon-192.png',
         badge: './badge-96.png',
-        image: './notification-image.jpg',
+        image: './notification-image.png',
         defaultLink: './index.html'
     });
 

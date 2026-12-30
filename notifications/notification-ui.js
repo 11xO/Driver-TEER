@@ -160,7 +160,7 @@
         if (items.length === 0) {
             listEl.innerHTML = `
                 <div class="notif-empty">
-                    <div class="notif-empty-img"><img src="./notification-image.jpg" alt="TEER" onerror="this.src='./icon-192.png'"></div>
+                    <div class="notif-empty-img"><img src="./notification-image.png" alt="TEER" onerror="this.src='./icon-192.png'"></div>
                     <i class="fas ${activeMeta.icon}"></i>
                     <p>${activeMeta.emptyText}</p>
                     <small>كل إشعارات الطلبات والإدارة والتنبيهات العامة بتظهر هنا متقسمة</small>

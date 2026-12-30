@@ -150,27 +150,27 @@ test('buildFcmV1Message includes TEER image, badge, category metadata, and actio
       link: 'https://11xo.github.io/Driver-TEER/',
       icon: 'https://11xo.github.io/Driver-TEER/icon-192.png',
       badge: 'https://11xo.github.io/Driver-TEER/badge-96.png',
-      image: 'https://11xo.github.io/Driver-TEER/notification-image.jpg',
+      image: 'https://11xo.github.io/Driver-TEER/notification-image.png',
     },
   });
 
   assert.equal(payload.message.token, 'tok-a');
-  assert.equal(payload.message.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.jpg');
+  assert.equal(payload.message.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
   assert.equal(payload.message.data.category, 'orders');
   assert.equal(payload.message.data.orderType, 'market');
-  assert.equal(payload.message.data.image, 'https://11xo.github.io/Driver-TEER/notification-image.jpg');
+  assert.equal(payload.message.data.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
   assert.equal(payload.message.data.badge, 'https://11xo.github.io/Driver-TEER/badge-96.png');
   assert.equal(payload.message.data.url, 'https://11xo.github.io/Driver-TEER/#orders?orderId=order-123');
   assert.equal(payload.message.webpush.headers.Urgency, 'high');
   assert.equal(payload.message.webpush.notification.icon, 'https://11xo.github.io/Driver-TEER/icon-192.png');
   assert.equal(payload.message.webpush.notification.badge, 'https://11xo.github.io/Driver-TEER/badge-96.png');
-  assert.equal(payload.message.webpush.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.jpg');
+  assert.equal(payload.message.webpush.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
   assert.equal(payload.message.webpush.notification.requireInteraction, true);
   assert.equal(payload.message.webpush.notification.renotify, true);
   assert.equal(payload.message.webpush.notification.actions.length, 2);
   assert.equal(payload.message.webpush.fcm_options.link, 'https://11xo.github.io/Driver-TEER/');
   assert.equal(payload.message.android.priority, 'high');
-  assert.equal(payload.message.android.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.jpg');
+  assert.equal(payload.message.android.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
 });
 
 test('createServiceAccountJwt signs a valid RS256 assertion using Web Crypto', async () => {
@@ -282,7 +282,7 @@ test('Worker sends FCM HTTP v1 pushes with image, marks order notified, clears s
     removedStaleTokens: 1,
   });
   assert.equal(fcmCalls.length, 2);
-  assert.equal(fcmCalls[0].message.webpush.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.jpg');
+  assert.equal(fcmCalls[0].message.webpush.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
   assert.ok(patches.some((item) => item.url.endsWith('/orders/ord_1.json') && item.body.driverPushSentAt === now));
   assert.ok(patches.some((item) => item.url.includes('/d2.json') && item.body.fcmToken === null));
 });

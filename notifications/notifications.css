@@ -34,23 +34,30 @@
 
 .notif-popup-banner {
     position: relative;
-    height: 92px;
+    height: 118px;
     overflow: hidden;
     cursor: pointer;
-    background: #090d16;
+    background: radial-gradient(circle at center, #ffffff 0%, #f1ebff 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
 }
 
 .notif-popup-banner img {
-    width: 100%;
+    width: auto;
     height: 100%;
-    object-fit: cover;
+    max-width: 100%;
+    object-fit: contain;
     display: block;
+    border-radius: 12px;
 }
 
 .notif-popup-banner-shade {
     position: absolute;
     inset: 0;
-    background: linear-gradient(180deg, rgba(9, 13, 22, 0.18) 0%, rgba(9, 13, 22, 0.72) 100%);
+    background: linear-gradient(180deg, rgba(9, 13, 22, 0.04) 0%, rgba(9, 13, 22, 0.14) 100%);
+    pointer-events: none;
 }
 
 .notif-popup-chip {
@@ -567,14 +574,15 @@
     border-radius: 14px;
     overflow: hidden;
     flex-shrink: 0;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: #090d16;
+    border: 1px solid rgba(139, 92, 246, 0.25);
+    background: #fff;
+    padding: 3px;
 }
 
 .notif-card-thumb img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
     display: block;
 }
 
@@ -663,19 +671,21 @@
 }
 
 .notif-empty-img {
-    width: 180px;
-    height: 90px;
+    width: 112px;
+    height: 112px;
     margin: 0 auto 14px;
-    border-radius: 16px;
+    border-radius: 22px;
     overflow: hidden;
-    border: 1px solid var(--border);
-    opacity: 0.72;
+    border: 1px solid rgba(139, 92, 246, 0.28);
+    background: #fff;
+    padding: 6px;
 }
 
 .notif-empty-img img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
+    display: block;
 }
 
 .notif-empty i {

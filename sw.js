@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v4';
+const CACHE_NAME = 'teer-driver-v5';
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -17,7 +17,7 @@ const urlsToCache = [
   './icon-192.png',
   './icon-512.png',
   './badge-96.png',
-  './notification-image.jpg',
+  './notification-image.png',
   './partials/splash.html',
   './partials/login.html',
   './partials/app.html',
@@ -98,7 +98,7 @@ self.addEventListener('message', event => {
     const appScope = (self.registration && self.registration.scope) || `${self.location.origin}/`;
     const icon = resolveNotificationAsset(event.data.icon, 'icon-192.png');
     const badge = resolveNotificationAsset(event.data.badge, 'badge-96.png');
-    const image = resolveNotificationAsset(event.data.image, 'notification-image.jpg');
+    const image = resolveNotificationAsset(event.data.image, 'notification-image.png');
     const url = safeNotificationURL(event.data.url || appScope);
 
     event.waitUntil(

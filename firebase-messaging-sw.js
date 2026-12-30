@@ -65,7 +65,7 @@ messaging.onBackgroundMessage((payload) => {
     const url = safeNotificationURL(data.url || './index.html');
     const icon = resolveNotificationAsset(data.icon, 'icon-192.png');
     const badge = resolveNotificationAsset(data.badge, 'badge-96.png');
-    const image = resolveNotificationAsset(data.image, 'notification-image.jpg');
+    const image = resolveNotificationAsset(data.image, 'notification-image.png');
     const tag = data.tag || `order-${data.orderId || Date.now()}`;
 
     return self.registration.showNotification(title, {

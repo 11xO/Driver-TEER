@@ -70,7 +70,7 @@ function driverAppUrls(env) {
   return {
     icon: new URL('icon-192.png', base).href,
     badge: new URL('badge-96.png', base).href,
-    image: new URL('notification-image.jpg', base).href,
+    image: new URL('notification-image.png', base).href,
     link: base.href,
   };
 }
