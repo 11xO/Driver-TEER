@@ -1,0 +1,36 @@
+<div class="notif-popup" id="notifPopup" aria-live="polite"></div>
+
+<div class="modal-overlay" id="notifCenterOverlay" onclick="TeerNotifications.ui.closeCenter()"></div>
+<section class="notif-center-sheet" id="notifCenterSheet" aria-label="مركز الإشعارات">
+    <div class="notif-center-handle"></div>
+    <div class="notif-center-header">
+        <div class="notif-center-brand">
+            <img src="./icon-192.png" alt="TEER">
+        </div>
+        <div class="notif-center-titles">
+            <div class="notif-center-title-row">
+                <h2>مركز الإشعارات</h2>
+                <span class="notif-center-unread hidden" id="notifCenterUnreadBadge">0 جديد</span>
+            </div>
+            <p>مقسّمة حسب الطلبات ورسائل الإدارة والعامة</p>
+        </div>
+        <button type="button" class="notif-center-close" aria-label="إغلاق مركز الإشعارات" onclick="TeerNotifications.ui.closeCenter()">
+            <i class="fas fa-times"></i>
+        </button>
+    </div>
+
+    <div id="notifPushCardSlot" class="notif-push-slot"></div>
+
+    <div class="notif-category-tabs" id="notifCategoryTabs" role="tablist"></div>
+
+    <div class="notif-toolbar">
+        <button type="button" class="notif-toolbar-btn" onclick="TeerNotifications.ui.markAllRead()">
+            <i class="fas fa-check-double"></i> تحديد الكل كمقروء
+        </button>
+        <button type="button" class="notif-toolbar-btn danger" onclick="TeerNotifications.ui.clearRead()">
+            <i class="fas fa-trash-alt"></i> مسح المقروء
+        </button>
+    </div>
+
+    <div class="notif-center-body" id="notifListContainer"></div>
+</section>

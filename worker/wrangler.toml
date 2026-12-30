@@ -1,0 +1,8 @@
+name = "teer-driver-push"
+main = "index.js"
+compatibility_date = "2025-04-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://11xo.github.io,https://localhost"
+FIREBASE_DATABASE_URL = "https://family-4ff2a-default-rtdb.firebaseio.com"
+DRIVER_APP_ORIGIN = "https://11xo.github.io/Driver-TEER/"

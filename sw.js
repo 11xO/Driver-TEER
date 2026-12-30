@@ -1,16 +1,23 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v3'; // غيرنا الإصدار عشان المتصفح يحدث الكاش فوراً
+const CACHE_NAME = 'teer-driver-v4';
 const urlsToCache = [
   './index.html',
   './manifest.json',
   './styles.css',
+  './notifications/notifications.css',
+  './notifications/notification-config.js',
+  './notifications/notification-store.js',
+  './notifications/notification-ui.js',
+  './notifications/push-service.js',
   './app.js',
   './firebase-messaging-sw.js',
   './components-loader.js',
   './logo.png',
   './icon-192.png',
   './icon-512.png',
+  './badge-96.png',
+  './notification-image.jpg',
   './partials/splash.html',
   './partials/login.html',
   './partials/app.html',
@@ -18,11 +25,11 @@ const urlsToCache = [
   './partials/toast.html',
   './partials/order-actions.html',
   './partials/image-viewer.html',
-  './partials/content-sheet.html'
+  './partials/content-sheet.html',
+  './partials/notifications.html'
 ];
 
 self.addEventListener('install', event => {
-  console.log('✅ SW installing...');
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache => cache.addAll(urlsToCache).catch(err => console.log('Cache error:', err)))
@@ -31,7 +38,6 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  console.log('✅ SW activated');
   event.waitUntil(
     caches.keys().then(cacheNames => {
       return Promise.all(
@@ -44,8 +50,8 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.url.includes('firebase') || 
-      event.request.url.includes('googleapis') || 
+  if (event.request.url.includes('firebase') ||
+      event.request.url.includes('googleapis') ||
       event.request.url.includes('gstatic')) {
     return;
   }
@@ -84,18 +90,40 @@ self.addEventListener('fetch', event => {
 });
 
 self.addEventListener('message', event => {
-  console.log('💬 Message from page:', event.data);
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
   if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
-    self.registration.showNotification(event.data.title || '🛵 طلب جديد', {
-      body: event.data.body || 'عندك طلب جديد',
-      icon: 'https://cdn-icons-png.flaticon.com/512/3063/3063822.png',
-      badge: 'https://cdn-icons-png.flaticon.com/512/3063/3063822.png',
-      tag: 'mishwar-' + Date.now(),
-      requireInteraction: true,
-      vibrate: [200, 100, 200],
-      dir: 'rtl',
-      lang: 'ar',
-      data: { url: './index.html' }
-    });
+    const appScope = (self.registration && self.registration.scope) || `${self.location.origin}/`;
+    const icon = resolveNotificationAsset(event.data.icon, 'icon-192.png');
+    const badge = resolveNotificationAsset(event.data.badge, 'badge-96.png');
+    const image = resolveNotificationAsset(event.data.image, 'notification-image.jpg');
+    const url = safeNotificationURL(event.data.url || appScope);
+
+    event.waitUntil(
+      self.registration.showNotification(event.data.title || '🔔 طلب جديد في منطقتك!', {
+        body: event.data.body || 'عندك إشعار جديد',
+        icon,
+        badge,
+        image,
+        tag: event.data.tag || `teer-${event.data.orderId || Date.now()}`,
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [200, 100, 200],
+        dir: 'rtl',
+        lang: 'ar',
+        actions: [
+          { action: 'open', title: event.data.orderId ? 'عرض الطلب' : 'فتح التطبيق' },
+          { action: 'dismiss', title: 'إغلاق' }
+        ],
+        data: {
+          url,
+          orderId: event.data.orderId || '',
+          category: event.data.category || 'system',
+          orderType: event.data.orderType || ''
+        }
+      })
+    );
   }
 });

@@ -14,39 +14,98 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+function getAppScope() {
+    return (self.registration && self.registration.scope) || `${self.location.origin}/`;
+}
+
+function safeNotificationURL(value) {
+    const appScope = getAppScope();
+    try {
+        const target = new URL(typeof value === 'string' && value.trim() ? value : appScope, appScope);
+        if (target.origin === self.location.origin) return target.href;
+    } catch {
+        // Fall back to the driver app scope.
+    }
+    return appScope;
+}
+
+function resolveNotificationAsset(value, fallbackFile) {
+    const appScope = getAppScope();
+    if (typeof value === 'string' && value.trim()) {
+        try {
+            const resolved = new URL(value.trim(), appScope);
+            if (resolved.protocol === 'https:' || resolved.origin === self.location.origin) {
+                return resolved.href;
+            }
+        } catch {
+            // Fall through to default local asset.
+        }
+    }
+    return new URL(fallbackFile, appScope).href;
+}
+
+const ORDER_TITLES = {
+    trip: '🛵 طلب مشوار جديد في منطقتك!',
+    market: '🛒 طلب ماركت جديد في منطقتك!',
+    pharma: '💊 طلب صيدلية جديد في منطقتك!',
+    grocery: '🥕 طلب خضار جديد في منطقتك!',
+    shipping: '🚚 شحنة جديدة في منطقتك!',
+    custom: '✨ طلب خاص جديد في منطقتك!'
+};
+
 messaging.onBackgroundMessage((payload) => {
     const data = payload.data || {};
 
-    // لو الرسالة فيها notification جاهز، فايربيس بيعرضه تلقائياً؛ هنا بنعالج رسائل الـ data فقط
+    // لو الرسالة فيها notification جاهز، فايربيس/المتصفح بيعرضه تلقائياً؛ هنا بنعالج رسائل الـ data فقط لمنع التكرار
     if (payload.notification) return;
 
-    const title = data.title || 'طلب جديد';
+    const orderType = data.orderType || '';
+    const title = data.title || ORDER_TITLES[orderType] || '🔔 طلب جديد في منطقتك!';
     const body = data.body || 'وصلك طلب جديد';
-    const url = data.url || './index.html';
+    const url = safeNotificationURL(data.url || './index.html');
+    const icon = resolveNotificationAsset(data.icon, 'icon-192.png');
+    const badge = resolveNotificationAsset(data.badge, 'badge-96.png');
+    const image = resolveNotificationAsset(data.image, 'notification-image.jpg');
+    const tag = data.tag || `order-${data.orderId || Date.now()}`;
 
     return self.registration.showNotification(title, {
         body,
-        icon: './icon-192.png',
-        badge: './icon-192.png',
-        tag: data.tag || `teer-${data.orderId || Date.now()}`,
+        icon,
+        badge,
+        image,
+        tag,
+        renotify: true,
         requireInteraction: true,
         vibrate: [200, 100, 200],
         dir: 'rtl',
         lang: 'ar',
-        data: { url }
+        actions: [
+            { action: 'open', title: 'عرض الطلب' },
+            { action: 'dismiss', title: 'إغلاق' }
+        ],
+        data: {
+            url,
+            orderId: data.orderId || '',
+            category: data.category || (data.orderId ? 'orders' : 'system'),
+            orderType
+        }
     });
 });
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const rawUrl = (event.notification.data && event.notification.data.url) || './index.html';
-    const targetUrl = new URL(rawUrl, self.location.origin).href;
+    if (event.action === 'dismiss') return;
+
+    const appScope = getAppScope();
+    const targetUrl = safeNotificationURL(event.notification.data && event.notification.data.url);
 
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
-            const existingClient = clientsList.find((client) => client.url.startsWith(targetUrl));
+            const existingClient = clientsList.find((client) => client.url.startsWith(appScope));
             if (existingClient) {
-                return existingClient.focus();
+                return existingClient.navigate(targetUrl)
+                    .catch(() => existingClient)
+                    .then((client) => (client && client.focus ? client.focus() : existingClient.focus()));
             }
             return self.clients.openWindow(targetUrl);
         })

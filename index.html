@@ -18,6 +18,7 @@
 
 
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="notifications/notifications.css">
 </head>
 <body>
 <div id="splashContainer"></div>
@@ -61,6 +62,10 @@ const firebaseConfig2 = {
 const app2 = firebase.initializeApp(firebaseConfig2, "secondary_" + Date.now());
 const db2 = firebase.database(app2);
 </script>
+<script src="notifications/notification-config.js"></script>
+<script src="notifications/notification-store.js"></script>
+<script src="notifications/notification-ui.js"></script>
+<script src="notifications/push-service.js"></script>
 <script src="components-loader.js"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@
                     <div class="user-location-line"><i class="fas fa-map-marker-alt"></i><span id="displayArea">منطقتك</span></div>
                 </div>
                 <button class="theme-toggle" id="themeToggle" type="button" onclick="toggleTheme()" aria-label="تبديل الوضع"><i class="fas fa-moon"></i></button>
-                <button class="notif-btn" id="notifBtn" onclick="requestNotifPermission()"><i class="fas fa-bell"></i><span class="badge hidden" id="notifBadge">0</span></button>
+                <button class="notif-btn" id="notifBtn" type="button" onclick="openNotificationsCenter()" aria-label="مركز الإشعارات"><i class="fas fa-bell"></i><span class="badge hidden" id="notifBadge">0</span></button>
             </div>
         </div>
         <div class="admin-msg-banner" id="adminMsgBanner" style="display:none">
@@ -88,7 +88,7 @@
         </div>
         <div class="profile-list">
             <button class="profile-list-item" onclick="switchPage('wallet')"><div class="pli-icon" style="background:linear-gradient(135deg,var(--warning),#d97706)"><i class="fas fa-wallet"></i></div><div class="pli-text">محفظتي<small>رصيدك والعمولات</small></div><i class="fas fa-chevron-left"></i></button>
-            <button class="profile-list-item" onclick="requestNotifPermission()"><div class="pli-icon" style="background:linear-gradient(135deg,#ef4444,#dc2626)"><i class="fas fa-bell"></i></div><div class="pli-text">الإشعارات<small id="profileNotifStatus">غير مفعّلة</small></div><i class="fas fa-chevron-left"></i></button>
+            <button class="profile-list-item" onclick="openNotificationsCenter()"><div class="pli-icon" style="background:linear-gradient(135deg,#ef4444,#dc2626)"><i class="fas fa-bell"></i></div><div class="pli-text">الإشعارات<small id="profileNotifStatus">غير مفعّلة</small></div><i class="fas fa-chevron-left"></i></button>
             <button class="profile-list-item" onclick="openWhatsappSupport()"><div class="pli-icon" style="background:linear-gradient(135deg,#25D366,#128C7E)"><i class="fab fa-whatsapp"></i></div><div class="pli-text">مساعدة ودعم<small>تواصل مع الإدارة على واتساب</small></div><i class="fas fa-chevron-left"></i></button>
             <button class="profile-list-item" onclick="logout()"><div class="pli-icon" style="background:linear-gradient(135deg,var(--danger),#b91c1c)"><i class="fas fa-sign-out-alt"></i></div><div class="pli-text">تسجيل الخروج<small>هتخرج من حسابك</small></div><i class="fas fa-chevron-left"></i></button>
         </div>

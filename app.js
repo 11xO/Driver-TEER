@@ -14,9 +14,11 @@ let adminMsgsCache = {};
 let driverNotifListener = null;
 let customerProfileCache = {};
 let blacklistCache = {};
-const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
-let messagingSetupPromise = null;
-let serviceWorkerRegistrationPromise = null;
+let ordersListenerReady = false;
+let seenOrderIds = new Set();
+let adminMsgsListenerReady = false;
+let seenAdminMsgIds = new Set();
+let pendingNotificationOrderId = '';
 
 function applyTheme(theme){
     const light = theme === 'light';
@@ -226,6 +228,14 @@ function startApp(){
     $id('profileName').innerText = driverData.name || '';
     $id('profilePhone').innerText = driverData.phone || '';
     $id('profileArea').innerText = driverData.area || '';
+    window.driverData = driverData;
+    window.getLatestNewOrdersCount = () => lastNewOrdersCount;
+    window.openOrderFromNotification = openOrderFromNotification;
+    if(window.TeerNotifications){
+        TeerNotifications.ui.init();
+        TeerNotifications.store.load(driverData.phone);
+        pendingNotificationOrderId = TeerNotifications.push.readOrderIdFromLocation();
+    }
     updateNotifStatus();
     renderFilterTabs();
     listenToOrders();
@@ -242,53 +252,43 @@ function startApp(){
         });
 }
 
-function registerAppServiceWorker(){
-    if(!('serviceWorker' in navigator)) return Promise.reject(new Error('Service workers are not supported'));
-    if(!serviceWorkerRegistrationPromise){
-        serviceWorkerRegistrationPromise = navigator.serviceWorker.register('./sw.js').catch(error=>{
-            serviceWorkerRegistrationPromise = null;
-            throw error;
-        });
+function openNotificationsCenter(category){
+    if(window.TeerNotifications){
+        TeerNotifications.ui.openCenter(category || 'all');
+    } else {
+        requestNotifPermission();
     }
-    return serviceWorkerRegistrationPromise;
 }
 
-async function initializeFirebaseMessaging(){
-    if(!messagingSetupPromise){
-        messagingSetupPromise = (async()=>{
-            if(!('Notification' in window) || !firebase.messaging || !await firebase.messaging.isSupported()) return null;
-            await registerAppServiceWorker();
-            const messaging = firebase.messaging();
-            messaging.onMessage(payload=>{
-                const notification = payload.notification || {};
-                const data = payload.data || {};
-                const title = notification.title || data.title || 'طلب جديد';
-                const body = notification.body || data.body || 'وصلك إشعار جديد';
-                showToast(`📢 ${title}: ${body}`, 'warning');
-            });
-            return messaging;
-        })().catch(error=>{
-            messagingSetupPromise = null;
-            throw error;
-        });
+function openOrderFromNotification(orderId){
+    const order = allOrdersCache[orderId];
+    if(!order){
+        switchPage('home');
+        showToast('تم فتح قائمة الطلبات', 'info');
+        return;
     }
-    return messagingSetupPromise;
+    if(order.status === 'active' || order.status === 'completed' || order.status === 'archived'){
+        switchPage('orders');
+        switchOrdersTab(order.status === 'active' ? 'active' : 'history');
+        openOrderActions(orderId);
+        return;
+    }
+    switchPage('home');
+    setFilter('all');
+}
+
+function registerAppServiceWorker(){
+    return TeerNotifications.push.registerServiceWorker();
+}
+
+function initializeFirebaseMessaging(){
+    return TeerNotifications.push.initializeMessaging();
 }
 
 async function updateDriverFcmToken(messaging){
-    if(!driverData || !driverData.area || !driverData.key) throw new Error('A signed-in driver is required to save the FCM token');
-    const serviceWorkerRegistration = await registerAppServiceWorker();
-    const token = await messaging.getToken({
-        vapidKey: FCM_VAPID_KEY,
-        serviceWorkerRegistration
-    });
-    if(!token) throw new Error('Firebase did not return an FCM token');
-    const updatedAt = Date.now();
-    await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
-        fcmToken: token,
-        fcmTokenUpdatedAt: updatedAt
-    });
+    const { token, updatedAt } = await TeerNotifications.push.updateDriverToken(driverData, db, messaging);
     driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
+    window.driverData = driverData;
     localStorage.setItem('driver_data', JSON.stringify(driverData));
 }
 
@@ -298,6 +298,7 @@ function listenToDriverUpdates(){
         const fresh = snap.val();
         if(!fresh) return;
         driverData = { ...driverData, ...fresh, key: driverData.key, area: driverData.area };
+        window.driverData = driverData;
         localStorage.setItem('driver_data', JSON.stringify(driverData));
         updateWallet();
     });
@@ -311,7 +312,19 @@ function listenToDriverNotifications(){
         snap.forEach(c=>{
             const n = c.val();
             if(n && !n.read){
-                showToast(`📢 ${n.title}: ${n.body}`, 'warning');
+                if(window.TeerNotifications){
+                    TeerNotifications.push.ingest({
+                        id: `user-${c.key}`,
+                        category: n.category || 'system',
+                        orderId: n.orderId || '',
+                        title: n.title || '🔔 إشعار جديد',
+                        body: n.body || '',
+                        time: n.time || n.createdAt || Date.now(),
+                        read: false
+                    }, { notifyPopup: true, notifySystemIfHidden: true, vibrate: true, sound: true });
+                } else {
+                    showToast(`📢 ${n.title}: ${n.body}`, 'warning');
+                }
                 db.ref(`user_notifications/${clean}/${c.key}/read`).set(true);
             }
         });
@@ -345,6 +358,11 @@ function listenToOrders(){
         updateStats();
         updateWallet();
         checkNewOrdersAlert();
+        if(pendingNotificationOrderId && allOrdersCache[pendingNotificationOrderId]){
+            const orderIdToOpen = pendingNotificationOrderId;
+            pendingNotificationOrderId = '';
+            openOrderFromNotification(orderIdToOpen);
+        }
         if(currentActionOrderId && allOrdersCache[currentActionOrderId]){
             updateOrderActionScreen(currentActionOrderId);
         }
@@ -352,6 +370,7 @@ function listenToOrders(){
 }
 
 function getDriverType(){
+    if(window.TeerNotifications?.config) return TeerNotifications.config.getDriverType(driverData);
     const role = driverData.role || '';
     if(role.includes('توك') || role.includes('مشوار')) return 'tuktuk';
     if(role.includes('شحن')) return 'shipping';
@@ -370,19 +389,23 @@ function getAllowedFilters(){
     ];
 }
 function getOrderFilterType(o){
+    if(window.TeerNotifications?.config) return TeerNotifications.config.getOrderFilterType(o);
     if(!o) return 'other';
     const type = (o.type||'').trim();
-    if(type.includes('مشوار') || type.includes('طرد')) return 'trip';
-    if(type.includes('ماركت') || o.isMarketOrder) return 'market';
-    if(type.includes('صيدلية')) return 'pharma';
-    if(type.includes('خضار')) return 'grocery';
-    if(type.includes('شحنة') || o.isShipping) return 'shipping';
+    if(type.includes('مشوار') || type.includes('طرد') || o.orderType === 'trip') return 'trip';
+    if(type.includes('ماركت') || o.isMarketOrder || o.orderType === 'market') return 'market';
+    if(type.includes('صيدلية') || o.orderType === 'pharma') return 'pharma';
+    if(type.includes('خضار') || o.orderType === 'grocery') return 'grocery';
+    if(type.includes('شحنة') || o.isShipping || o.orderType === 'shipping') return 'shipping';
     if(type.includes('اطلب أي حاجة') || type.includes('مخصصة') || o.orderType === 'custom') return 'custom';
     return 'other';
 }
 function orderBelongsToDriver(o){
+    if(window.TeerNotifications?.config) return TeerNotifications.config.orderBelongsToDriver(o, driverData);
     if(!o || !driverData) return false;
     const type = getDriverType();
+    if(o.isShipping && type !== 'shipping') return false;
+    if(!o.isShipping && type === 'shipping') return false;
     const filter = getOrderFilterType(o);
     if(type === 'tuktuk') return filter === 'trip';
     if(type === 'shipping') return filter === 'shipping';
@@ -744,6 +767,8 @@ function getOrderIcon(type){
 function listenToAdminMessages(){
     if(!driverData || !driverData.area) return;
     adminMsgsCache = {};
+    adminMsgsListenerReady = false;
+    seenAdminMsgIds = new Set();
     db.ref(`admin_messages/${driverData.area}`).on('value', snap=>{
         adminMsgsCache = {};
         const now = Date.now();
@@ -757,8 +782,27 @@ function listenToAdminMessages(){
             if(m.targetType === 'single' && m.targetDriver !== clean) return;
             if(closedMsgs.includes(c.key)) return;
             adminMsgsCache[c.key] = { id:c.key, ...m };
-            if(!m._shown){ hasNew = true; m._shown = true; }
+            const isFresh = !seenAdminMsgIds.has(c.key);
+            seenAdminMsgIds.add(c.key);
+            if(window.TeerNotifications){
+                TeerNotifications.push.ingest({
+                    id: `admin-${c.key}`,
+                    category: 'admin',
+                    title: m.title || '📢 رسالة من الإدارة',
+                    body: m.text || m.body || '',
+                    area: driverData.area,
+                    time: m.time || m.createdAt || now,
+                    read: !adminMsgsListenerReady && TeerNotifications.store.has(`admin-${c.key}`) ? true : false
+                }, {
+                    notifyPopup: adminMsgsListenerReady && isFresh,
+                    notifySystemIfHidden: adminMsgsListenerReady && isFresh,
+                    vibrate: adminMsgsListenerReady && isFresh,
+                    sound: adminMsgsListenerReady && isFresh
+                });
+            }
+            if(adminMsgsListenerReady && isFresh) hasNew = true;
         });
+        adminMsgsListenerReady = true;
         displayAdminMessage();
         if(hasNew) playAdminMsgSound();
     });
@@ -834,10 +878,14 @@ function renderOrders(){
     if(cnt) cnt.innerText = newOrders.length;
     const badge = $id('badgeHome');
     if(badge){ if(newOrders.length>0){ badge.innerText = newOrders.length; badge.classList.remove('hidden'); } else { badge.classList.add('hidden'); } }
-    const notifBadge = $id('notifBadge');
-    if(notifBadge){ if(newOrders.length>0){ notifBadge.innerText = newOrders.length; notifBadge.classList.remove('hidden'); } else { notifBadge.classList.add('hidden'); } }
-    const notifBtn = $id('notifBtn');
-    if(notifBtn){ if(newOrders.length>0) notifBtn.classList.add('has-new'); else notifBtn.classList.remove('has-new'); }
+    if(window.TeerNotifications?.ui){
+        TeerNotifications.ui.updateBellBadge(newOrders.length);
+    } else {
+        const notifBadge = $id('notifBadge');
+        if(notifBadge){ if(newOrders.length>0){ notifBadge.innerText = newOrders.length; notifBadge.classList.remove('hidden'); } else { notifBadge.classList.add('hidden'); } }
+        const notifBtn = $id('notifBtn');
+        if(notifBtn){ if(newOrders.length>0) notifBtn.classList.add('has-new'); else notifBtn.classList.remove('has-new'); }
+    }
 }
 
 function buildImagesPreviewHtml(o){
@@ -1024,13 +1072,74 @@ async function updateWallet(){
     const w4 = $id('walletDebt'); if(w4) w4.innerText = Math.round(debt) + ' ج';
 }
 function checkNewOrdersAlert(){
-    const newOrders = getOrdersByStatus('new');
-    const count = newOrders.length;
-    if(count > lastNewOrdersCount && lastNewOrdersCount >= 0){
-        if(navigator.vibrate) navigator.vibrate([200,100,200]);
-        if(count > lastNewOrdersCount) showToast(`🔔 عندك ${count} طلب جديد!`,'success');
+    const eligibleNew = Object.keys(allOrdersCache)
+        .map(id => ({ id, ...allOrdersCache[id] }))
+        .filter(o => {
+            if(!o || !driverData || o.status !== 'ready_for_driver') return false;
+            const orderArea = o.customerArea || o.from;
+            if(orderArea && orderArea !== driverData.area) return false;
+            return orderBelongsToDriver(o);
+        })
+        .sort((a, b) => (b.time || 0) - (a.time || 0));
+
+    if(!ordersListenerReady){
+        eligibleNew.forEach(o => {
+            seenOrderIds.add(o.id);
+            if(window.TeerNotifications){
+                const orderType = getOrderFilterType(o);
+                const meta = TeerNotifications.config.getCategoryMeta('orders', orderType);
+                const pickup = String(o.from || o.fromAddr || o.customerArea || '').trim();
+                const dropoff = String(o.to || o.toAddr || '').trim();
+                if(!TeerNotifications.store.has(`order-${o.id}`)){
+                    TeerNotifications.push.ingest({
+                        id: `order-${o.id}`,
+                        category: 'orders',
+                        orderType,
+                        orderId: o.id,
+                        title: meta.title,
+                        body: pickup && dropoff ? `📍 الاستلام: ${pickup} ← 🎯 التوصيل: ${dropoff}` : (o.details || pickup || dropoff || 'طلب جديد متاح الآن'),
+                        pickup,
+                        dropoff,
+                        area: o.customerArea || driverData.area || '',
+                        time: o.time || Date.now(),
+                        read: false
+                    }, { notifyPopup: false, notifySystemIfHidden: false, vibrate: false, sound: false });
+                }
+            }
+        });
+        ordersListenerReady = true;
+        lastNewOrdersCount = eligibleNew.length;
+        if(window.TeerNotifications?.ui) TeerNotifications.ui.updateBellBadge(getOrdersByStatus('new').length);
+        return;
     }
-    lastNewOrdersCount = count;
+
+    const arrived = eligibleNew.filter(o => !seenOrderIds.has(o.id));
+    arrived.forEach(o => {
+        seenOrderIds.add(o.id);
+        if(window.TeerNotifications){
+            const orderType = getOrderFilterType(o);
+            const meta = TeerNotifications.config.getCategoryMeta('orders', orderType);
+            const pickup = String(o.from || o.fromAddr || o.customerArea || '').trim();
+            const dropoff = String(o.to || o.toAddr || '').trim();
+            TeerNotifications.push.ingest({
+                id: `order-${o.id}`,
+                category: 'orders',
+                orderType,
+                orderId: o.id,
+                title: meta.title,
+                body: pickup && dropoff ? `📍 الاستلام: ${pickup} ← 🎯 التوصيل: ${dropoff}` : (o.details || pickup || dropoff || 'طلب جديد متاح الآن'),
+                pickup,
+                dropoff,
+                area: o.customerArea || driverData.area || '',
+                time: o.time || Date.now(),
+                read: false
+            }, { notifyPopup: true, notifySystemIfHidden: true, vibrate: true, sound: true });
+        } else {
+            if(navigator.vibrate) navigator.vibrate([200,100,200]);
+            showToast(`🔔 عندك طلب جديد!`,'success');
+        }
+    });
+    lastNewOrdersCount = eligibleNew.length;
 }
 
 function openAreaPicker(){
@@ -1081,12 +1190,18 @@ async function requestNotifPermission(){
     if(!driverData || !driverData.area || !driverData.key){ showToast('سجّل الدخول أولاً لتفعيل إشعارات الطلبات','error'); return; }
     try{
         const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-        if(perm !== 'granted'){ showToast('لازم توافق على الإشعارات','error'); return; }
+        if(perm !== 'granted'){
+            showToast('لازم توافق على الإشعارات','error');
+            updateNotifStatus();
+            if(window.TeerNotifications?.ui) TeerNotifications.ui.renderCenter();
+            return;
+        }
         const messaging = await initializeFirebaseMessaging();
         if(!messaging){ showToast('الإشعارات غير مدعومة في هذا المتصفح','error'); return; }
         await updateDriverFcmToken(messaging);
         showToast('✅ تم تفعيل إشعارات الطلبات','success');
-        if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = 'مفعّلة ✅';
+        updateNotifStatus();
+        if(window.TeerNotifications?.ui) TeerNotifications.ui.renderCenter();
     }catch(error){
         console.error('Failed to enable push notifications:', error);
         showToast('تعذر تفعيل إشعارات الطلبات. تحقق من الاتصال وحاول مجدداً', 'error');
@@ -1094,10 +1209,15 @@ async function requestNotifPermission(){
 }
 function updateNotifStatus(){
     if(!('Notification' in window)) return;
-    if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = Notification.permission === 'granted' ? 'مفعّلة ✅' : 'غير مفعّلة';
+    const label = Notification.permission === 'granted'
+        ? 'مفعّلة ✅'
+        : Notification.permission === 'denied'
+            ? 'مرفوضة من المتصفح'
+            : 'غير مفعّلة';
+    if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = label;
 }
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && window.TeerNotifications?.push) {
     registerAppServiceWorker().catch(error=>console.error('Failed to register service worker:', error));
 }
 function openWhatsappSupport(){
@@ -1107,10 +1227,9 @@ function openWhatsappSupport(){
 }
 function logout(){
     showConfirm('fa-sign-out-alt','تسجيل الخروج','هل أنت متأكد إنك عايز تخرج من حسابك؟',()=>{
-        const tokenRef = driverData && driverData.area && driverData.key && driverData.fcmToken
-            ? db.ref(`providers/${driverData.area}/${driverData.key}`)
-            : null;
-        const clearToken = tokenRef ? tokenRef.update({ fcmToken: null, fcmTokenUpdatedAt: null }) : Promise.resolve();
+        const clearToken = window.TeerNotifications?.push
+            ? TeerNotifications.push.clearDriverToken(driverData, db)
+            : Promise.resolve();
         clearToken
             .catch(error=>{
                 console.error('Failed to remove the signed-out driver FCM token:', error);

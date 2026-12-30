@@ -6,7 +6,8 @@ const components = [
   ['partials/toast.html', 'overlayContainer'],
   ['partials/order-actions.html', 'overlayContainer'],
   ['partials/image-viewer.html', 'overlayContainer'],
-  ['partials/content-sheet.html', 'overlayContainer']
+  ['partials/content-sheet.html', 'overlayContainer'],
+  ['partials/notifications.html', 'overlayContainer']
 ];
 
 async function loadComponents() {

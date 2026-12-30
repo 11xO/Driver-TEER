@@ -1,0 +1,184 @@
+const MAX_LOCATION_LENGTH = 180;
+const INVALID_KEY_PATTERN = /[.#$[\]/]/;
+const VALID_ORDER_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const DELEGATE_ORDER_TYPES = new Set(['market', 'pharma', 'grocery', 'custom']);
+
+function location(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, MAX_LOCATION_LENGTH) : '';
+}
+
+function cleanPhone(value) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\D/g, '') : '';
+}
+
+export function isValidOrderId(value) {
+  return typeof value === 'string' && VALID_ORDER_ID_PATTERN.test(value);
+}
+
+export function isValidDatabaseKey(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || INVALID_KEY_PATTERN.test(trimmed)) return false;
+  return [...trimmed].every((char) => {
+    const code = char.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  });
+}
+
+export function getDriverType(driver) {
+  const role = typeof driver?.role === 'string' ? driver.role : '';
+  if (role.includes('توك') || role.includes('مشوار')) return 'tuktuk';
+  if (role.includes('شحن')) return 'shipping';
+  return 'delegate';
+}
+
+export function getOrderFilterType(order) {
+  if (!order || typeof order !== 'object') return 'other';
+  const type = typeof order.type === 'string' ? order.type.trim() : '';
+  if (type.includes('مشوار') || type.includes('طرد') || order.orderType === 'trip') return 'trip';
+  if (type.includes('ماركت') || order.isMarketOrder || order.orderType === 'market') return 'market';
+  if (type.includes('صيدلية') || order.orderType === 'pharma') return 'pharma';
+  if (type.includes('خضار') || order.orderType === 'grocery') return 'grocery';
+  if (type.includes('شحنة') || order.isShipping || order.orderType === 'shipping') return 'shipping';
+  if (type.includes('اطلب أي حاجة') || type.includes('مخصصة') || order.orderType === 'custom') return 'custom';
+  return 'other';
+}
+
+export function orderBelongsToDriver(order, driver) {
+  if (!order || !driver || typeof order !== 'object' || typeof driver !== 'object') return false;
+  const driverType = getDriverType(driver);
+  if (order.isShipping && driverType !== 'shipping') return false;
+  if (!order.isShipping && driverType === 'shipping') return false;
+  const filter = getOrderFilterType(order);
+  if (driverType === 'tuktuk') return filter === 'trip';
+  if (driverType === 'shipping') return filter === 'shipping';
+  return DELEGATE_ORDER_TYPES.has(filter);
+}
+
+const ORDER_NOTIFICATION_TITLES = Object.freeze({
+  trip: '🛵 طلب مشوار جديد في منطقتك!',
+  market: '🛒 طلب ماركت جديد في منطقتك!',
+  pharma: '💊 طلب صيدلية جديد في منطقتك!',
+  grocery: '🥕 طلب خضار جديد في منطقتك!',
+  shipping: '🚚 شحنة جديدة في منطقتك!',
+  custom: '✨ طلب خاص جديد في منطقتك!',
+  other: '🔔 طلب جديد في منطقتك!',
+});
+
+export function buildOrderNotification(order) {
+  if (!order || typeof order !== 'object') return null;
+  const area = typeof order.customerArea === 'string' ? order.customerArea.trim() : '';
+  const pickup = location(order.from || order.fromAddr);
+  const dropoff = location(order.to || order.toAddr);
+  if (!isValidDatabaseKey(area) || !pickup || !dropoff) return null;
+
+  const orderType = getOrderFilterType(order);
+  const title = ORDER_NOTIFICATION_TITLES[orderType] || ORDER_NOTIFICATION_TITLES.other;
+
+  return {
+    area,
+    category: 'orders',
+    orderType,
+    title,
+    body: `📍 الاستلام: ${pickup} ← 🎯 التوصيل: ${dropoff}`,
+    pickup,
+    dropoff,
+  };
+}
+
+export function collectEligibleDriverTargets(providers, order, blacklist = {}) {
+  if (!providers || typeof providers !== 'object' || !order || typeof order !== 'object') return [];
+  const targetsByToken = new Map();
+
+  for (const [key, driver] of Object.entries(providers)) {
+    if (!driver || typeof driver !== 'object') continue;
+    if (driver.active === false || driver.isSuspended === true || driver.blocked === true) continue;
+
+    const phone = cleanPhone(driver.phone);
+    if (phone && blacklist && blacklist[phone] !== null && blacklist[phone] !== undefined) continue;
+
+    if (!orderBelongsToDriver(order, driver)) continue;
+
+    const token = typeof driver.fcmToken === 'string' ? driver.fcmToken.trim() : '';
+    if (!token) continue;
+
+    const existing = targetsByToken.get(token);
+    if (existing) existing.keys.push(key);
+    else targetsByToken.set(token, { token, keys: [key] });
+  }
+
+  return [...targetsByToken.values()];
+}
+
+export function buildFcmV1Message({ token, orderId, notification, driverUrls }) {
+  const tag = `order-${orderId}`;
+  const orderType = notification.orderType || 'other';
+  const category = notification.category || 'orders';
+  const badgeUrl = driverUrls.badge || driverUrls.icon;
+  const imageUrl = driverUrls.image || driverUrls.icon;
+  const targetUrl = new URL(`#orders?orderId=${encodeURIComponent(String(orderId))}`, driverUrls.link).href;
+
+  return {
+    message: {
+      token,
+      notification: {
+        title: notification.title,
+        body: notification.body,
+        image: imageUrl,
+      },
+      data: {
+        title: notification.title,
+        body: notification.body,
+        url: targetUrl,
+        orderId: String(orderId),
+        tag,
+        area: notification.area,
+        category,
+        orderType,
+        icon: driverUrls.icon,
+        badge: badgeUrl,
+        image: imageUrl,
+        pickup: notification.pickup || '',
+        dropoff: notification.dropoff || '',
+      },
+      webpush: {
+        headers: {
+          Urgency: 'high',
+          TTL: '300',
+        },
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          icon: driverUrls.icon,
+          badge: badgeUrl,
+          image: imageUrl,
+          dir: 'rtl',
+          lang: 'ar',
+          tag,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [200, 100, 200],
+          actions: [
+            { action: 'open', title: 'عرض الطلب' },
+            { action: 'dismiss', title: 'إغلاق' },
+          ],
+        },
+        fcm_options: {
+          link: driverUrls.link,
+        },
+      },
+      android: {
+        priority: 'high',
+        ttl: '300s',
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          image: imageUrl,
+          tag,
+          default_sound: true,
+          default_vibrate_timings: true,
+        },
+      },
+    },
+  };
+}
