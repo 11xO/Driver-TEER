@@ -150,6 +150,18 @@ export async function patchRtdb(databaseUrl, segments, value, accessToken, fetch
   return response.json();
 }
 
+export async function batchClearStaleProviderTokens(databaseUrl, area, staleKeys, accessToken, fetchImpl = fetch) {
+  const uniqueKeys = [...new Set((staleKeys || []).filter((k) => typeof k === 'string' && k.trim()))];
+  if (!uniqueKeys.length) return null;
+  const updates = {};
+  for (const key of uniqueKeys) {
+    updates[`${key}/fcmToken`] = null;
+    updates[`${key}/fcmTokenUpdatedAt`] = null;
+    updates[`${key}/fcmTopic`] = null;
+  }
+  return patchRtdb(databaseUrl, ['providers', area], updates, accessToken, fetchImpl);
+}
+
 export async function sendFcmV1({ projectId, accessToken, message, fetchImpl = fetch }) {
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`;
   const response = await fetchImpl(endpoint, {
@@ -161,6 +173,48 @@ export async function sendFcmV1({ projectId, accessToken, message, fetchImpl = f
     body: JSON.stringify(message),
   });
   if (response.ok) return { ok: true, status: response.status, invalidToken: false };
+  const payload = await response.json().catch(() => ({}));
+  return {
+    ok: false,
+    status: response.status,
+    invalidToken: isInvalidTokenError(response.status, payload),
+    code: payload?.error?.status || 'UNKNOWN',
+  };
+}
+
+export async function subscribeTokenToTopic({ projectId, accessToken, token, topic, fetchImpl = fetch }) {
+  const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/registrations/${encodeURIComponent(token)}/topicSubscriptions?topicName=${encodeURIComponent(topic)}`;
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: '{}',
+  });
+  if (response.ok || response.status === 409) {
+    return { ok: true, status: response.status, invalidToken: false };
+  }
+  const payload = await response.json().catch(() => ({}));
+  return {
+    ok: false,
+    status: response.status,
+    invalidToken: isInvalidTokenError(response.status, payload),
+    code: payload?.error?.status || 'UNKNOWN',
+  };
+}
+
+export async function unsubscribeTokenFromTopic({ projectId, accessToken, token, topic, fetchImpl = fetch }) {
+  const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/registrations/${encodeURIComponent(token)}/topicSubscriptions/${encodeURIComponent(topic)}`;
+  const response = await fetchImpl(endpoint, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+  if (response.ok || response.status === 404) {
+    return { ok: true, status: response.status, invalidToken: false };
+  }
   const payload = await response.json().catch(() => ({}));
   return {
     ok: false,

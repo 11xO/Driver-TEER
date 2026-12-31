@@ -1,17 +1,25 @@
 import {
   buildCustomerFcmV1Message,
   buildCustomerOrderNotification,
+  buildDriverTopicName,
   buildFcmV1Message,
   buildOrderNotification,
-  collectEligibleDriverTargets,
+  collectDriverTopicState,
+  getDriverType,
+  getDriverTypeForOrder,
+  isDriverEligible,
+  isValidDatabaseKey,
   isValidOrderId,
 } from './notifications.js';
 import {
+  batchClearStaleProviderTokens,
   getAccessToken,
   parseServiceAccount,
   patchRtdb,
   readRtdb,
   sendFcmV1,
+  subscribeTokenToTopic,
+  unsubscribeTokenFromTopic,
 } from './fcm.js';
 
 const DEFAULT_DATABASE_URL = 'https://family-4ff2a-default-rtdb.firebaseio.com';
@@ -19,15 +27,31 @@ const DEFAULT_DRIVER_APP_ORIGIN = 'https://11xo.github.io/Driver-TEER/';
 const DEFAULT_CUSTOMER_APP_ORIGIN = 'https://11xo.github.io/TEER/';
 const DEFAULT_ALLOWED_ORIGINS = 'https://11xo.github.io,https://localhost';
 const MAX_ORDER_AGE_MS = 10 * 60 * 1000;
-const MAX_CONCURRENCY = 20;
+const MAX_CONCURRENCY = 15;
+const MAX_EXTERNAL_SUBREQUESTS = 46;
+const RESERVED_FINAL_PATCH_SUBREQUESTS = 2;
 const RECENT_ORDER_TTL_MS = 5 * 60 * 1000;
+const BLACKLIST_CACHE_TTL_MS = 30 * 1000;
 
 const recentlyNotified = new Map();
+let cachedBlacklist = null;
 
 function pruneRecent(now) {
   for (const [orderId, expiresAt] of recentlyNotified) {
     if (expiresAt <= now) recentlyNotified.delete(orderId);
   }
+}
+
+async function readBlacklistCached(databaseUrl, accessToken, { fetchImpl, nowMs, useCache }) {
+  const now = nowMs();
+  if (useCache && cachedBlacklist && cachedBlacklist.expiresAt > now) {
+    return { data: cachedBlacklist.data, usedSubrequest: false };
+  }
+  const data = await readRtdb(databaseUrl, ['blacklist'], accessToken, fetchImpl);
+  if (useCache) {
+    cachedBlacklist = { data: data || {}, expiresAt: now + BLACKLIST_CACHE_TTL_MS };
+  }
+  return { data: data || {}, usedSubrequest: true };
 }
 
 function allowedOrigins(env) {
@@ -104,7 +128,7 @@ function databaseUrlFor(env) {
 async function readJsonPayload(request) {
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) return null;
   const text = await request.text();
-  if (text.length > 2048) return null;
+  if (text.length > 4096) return null;
   try {
     const parsed = JSON.parse(text);
     return parsed && typeof parsed === 'object' ? parsed : null;
@@ -113,23 +137,109 @@ async function readJsonPayload(request) {
   }
 }
 
-async function readOrderId(request) {
-  const parsed = await readJsonPayload(request);
-  return isValidOrderId(parsed?.orderId) ? parsed.orderId : null;
-}
-
-async function clearStaleTokenIfUnchanged(databaseUrl, area, key, staleToken, accessToken, fetchImpl) {
-  const current = await readRtdb(databaseUrl, ['providers', area, key, 'fcmToken'], accessToken, fetchImpl).catch(() => null);
-  if (current === staleToken) {
-    await patchRtdb(databaseUrl, ['providers', area, key], { fcmToken: null, fcmTokenUpdatedAt: null }, accessToken, fetchImpl).catch(() => {});
-  }
-}
-
 async function clearStaleCustomerTokenIfUnchanged(databaseUrl, phone, staleToken, accessToken, fetchImpl) {
   const current = await readRtdb(databaseUrl, ['customers', phone, 'fcmToken'], accessToken, fetchImpl).catch(() => null);
   if (current === staleToken) {
     await patchRtdb(databaseUrl, ['customers', phone], { fcmToken: null, fcmTokenUpdatedAt: null }, accessToken, fetchImpl).catch(() => {});
   }
+}
+
+async function handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache }) {
+  if (!origin || !allowed.has(origin)) {
+    return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
+  }
+  const payload = await readJsonPayload(request);
+  const area = typeof payload?.area === 'string' ? payload.area.trim() : '';
+  const driverKey = typeof payload?.driverKey === 'string' ? payload.driverKey.trim() : '';
+  const action = payload?.action === 'unsubscribe' ? 'unsubscribe' : payload?.action === 'subscribe' ? 'subscribe' : '';
+  const explicitToken = typeof payload?.token === 'string' ? payload.token.trim() : '';
+  if (!isValidDatabaseKey(area) || !isValidDatabaseKey(driverKey) || !action) {
+    return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+  }
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: 'PUSH_NOT_CONFIGURED' }, 503, origin, allowed);
+  }
+
+  let serviceAccount;
+  let databaseUrl;
+  try {
+    serviceAccount = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    databaseUrl = databaseUrlFor(env);
+  } catch (error) {
+    return jsonResponse({ error: 'SERVER_CONFIG_ERROR', message: error.message }, 500, origin, allowed);
+  }
+
+  const now = nowMs();
+  const accessToken = await getAccessToken(serviceAccount, { fetchImpl, nowMs, useCache: useTokenCache });
+  const [driver, blacklistResult] = await Promise.all([
+    readRtdb(databaseUrl, ['providers', area, driverKey], accessToken, fetchImpl),
+    readBlacklistCached(databaseUrl, accessToken, { fetchImpl, nowMs, useCache: useTokenCache }),
+  ]);
+
+  const driverToken = typeof driver?.fcmToken === 'string' ? driver.fcmToken.trim() : '';
+  const activeToken = explicitToken || driverToken;
+  const expectedTopic = await buildDriverTopicName(area, getDriverType(driver));
+
+  if (action === 'unsubscribe' || !driver || !isDriverEligible(driver, blacklistResult.data)) {
+    const topicToRemove = (typeof driver?.fcmTopic === 'string' && driver.fcmTopic) || expectedTopic;
+    if (activeToken && topicToRemove) {
+      await unsubscribeTokenFromTopic({
+        projectId: serviceAccount.projectId,
+        accessToken,
+        token: activeToken,
+        topic: topicToRemove,
+        fetchImpl,
+      }).catch(() => {});
+    }
+    if (driver?.fcmTopic) {
+      await patchRtdb(databaseUrl, ['providers', area, driverKey], {
+        fcmTopic: null,
+        fcmTopicSyncedAt: null,
+      }, accessToken, fetchImpl).catch(() => {});
+    }
+    return jsonResponse({
+      status: 'unsubscribed',
+      topic: topicToRemove,
+      eligible: Boolean(driver && isDriverEligible(driver, blacklistResult.data)),
+    }, 200, origin, allowed);
+  }
+
+  if (!driverToken) {
+    return jsonResponse({ status: 'no_token', topic: expectedTopic }, 200, origin, allowed);
+  }
+
+  if (driver.fcmTopic && driver.fcmTopic !== expectedTopic) {
+    await unsubscribeTokenFromTopic({
+      projectId: serviceAccount.projectId,
+      accessToken,
+      token: driverToken,
+      topic: driver.fcmTopic,
+      fetchImpl,
+    }).catch(() => {});
+  }
+
+  const subResult = await subscribeTokenToTopic({
+    projectId: serviceAccount.projectId,
+    accessToken,
+    token: driverToken,
+    topic: expectedTopic,
+    fetchImpl,
+  });
+
+  if (subResult.ok) {
+    await patchRtdb(databaseUrl, ['providers', area, driverKey], {
+      fcmTopic: expectedTopic,
+      fcmTopicSyncedAt: now,
+    }, accessToken, fetchImpl).catch(() => {});
+    return jsonResponse({ status: 'subscribed', topic: expectedTopic }, 200, origin, allowed);
+  }
+
+  if (subResult.invalidToken) {
+    await batchClearStaleProviderTokens(databaseUrl, area, [driverKey], accessToken, fetchImpl).catch(() => {});
+    return jsonResponse({ status: 'invalid_token', removedStaleToken: true }, 200, origin, allowed);
+  }
+
+  return jsonResponse({ status: 'failed', code: subResult.code }, 200, origin, allowed);
 }
 
 async function handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache }) {
@@ -253,6 +363,10 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
     return handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache });
   }
 
+  if (request.method === 'POST' && url.pathname === '/api/sync-driver-topic') {
+    return handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache });
+  }
+
   if (request.method !== 'POST' || url.pathname !== '/api/notify-drivers') {
     return jsonResponse({ error: 'NOT_FOUND' }, 404, origin, allowed);
   }
@@ -261,8 +375,10 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
     return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
   }
 
-  const orderId = await readOrderId(request);
+  const bodyPayload = await readJsonPayload(request);
+  const orderId = isValidOrderId(bodyPayload?.orderId) ? bodyPayload.orderId : null;
   if (!orderId) return jsonResponse({ error: 'INVALID_ORDER_ID' }, 400, origin, allowed);
+  const offset = Number.isInteger(bodyPayload?.offset) && bodyPayload.offset >= 0 ? bodyPayload.offset : 0;
 
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     return jsonResponse({ error: 'PUSH_NOT_CONFIGURED' }, 503, origin, allowed);
@@ -270,7 +386,7 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
 
   const now = nowMs();
   pruneRecent(now);
-  if (recentlyNotified.has(orderId)) {
+  if (offset === 0 && recentlyNotified.has(orderId)) {
     return jsonResponse({ status: 'already_notified', orderId }, 200, origin, allowed);
   }
 
@@ -285,8 +401,13 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
     return jsonResponse({ error: 'SERVER_CONFIG_ERROR', message: error.message }, 500, origin, allowed);
   }
 
+  let subrequestsUsed = 0;
   const accessToken = await getAccessToken(serviceAccount, { fetchImpl, nowMs, useCache: useTokenCache });
+  if (!useTokenCache) subrequestsUsed += 1;
+  else subrequestsUsed += 1; // Conservative count for potential OAuth refresh.
+
   const order = await readRtdb(databaseUrl, ['orders', orderId], accessToken, fetchImpl);
+  subrequestsUsed += 1;
   if (!order || order.status !== 'ready_for_driver') {
     return jsonResponse({ status: 'skipped', reason: 'order_not_ready' }, 200, origin, allowed);
   }
@@ -303,23 +424,91 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
     return jsonResponse({ status: 'skipped', reason: 'incomplete_order' }, 200, origin, allowed);
   }
 
-  const [providers, blacklist] = await Promise.all([
+  const [providers, blacklistResult] = await Promise.all([
     readRtdb(databaseUrl, ['providers', notification.area], accessToken, fetchImpl),
-    readRtdb(databaseUrl, ['blacklist'], accessToken, fetchImpl),
+    readBlacklistCached(databaseUrl, accessToken, { fetchImpl, nowMs, useCache: useTokenCache }),
   ]);
+  subrequestsUsed += 1 + (blacklistResult.usedSubrequest ? 1 : 0);
 
-  const targets = collectEligibleDriverTargets(providers, order, blacklist);
-  if (!targets.length) {
+  const expectedTopic = await buildDriverTopicName(notification.area, getDriverTypeForOrder(order));
+  const topicState = collectDriverTopicState(providers, order, blacklistResult.data, expectedTopic);
+  const { eligibleTargets, topicSubscribedTargets, unsubscribedTargets, ineligibleSubscribedDrivers } = topicState;
+
+  if (!eligibleTargets.length) {
     return jsonResponse({ status: 'no_drivers', orderId, area: notification.area }, 200, origin, allowed);
   }
 
+  let availableBudget = Math.max(0, MAX_EXTERNAL_SUBREQUESTS - subrequestsUsed - RESERVED_FINAL_PATCH_SUBREQUESTS);
   let successCount = 0;
   let failureCount = 0;
-  const staleEntries = [];
+  let topicSent = false;
+  let deliveryMode = 'direct';
+  const staleKeys = [];
+  const topicClearedKeys = [];
 
-  for (let i = 0; i < targets.length; i += MAX_CONCURRENCY) {
-    const batch = targets.slice(i, i + MAX_CONCURRENCY);
-    const results = await Promise.all(batch.map(async (target) => {
+  let remainingDirectTargets = eligibleTargets.slice(offset);
+
+  const shouldUseHybridTopic = offset === 0
+    && eligibleTargets.length > availableBudget
+    && topicSubscribedTargets.length > 0;
+
+  if (shouldUseHybridTopic) {
+    let ineligibleClean = true;
+    if (ineligibleSubscribedDrivers.length > 0) {
+      const cleanupSlice = ineligibleSubscribedDrivers.slice(0, Math.max(0, availableBudget - 1));
+      if (cleanupSlice.length < ineligibleSubscribedDrivers.length) {
+        ineligibleClean = false;
+      }
+      if (cleanupSlice.length > 0) {
+        const unsubResults = await Promise.allSettled(cleanupSlice.map(async (entry) => {
+          if (!entry.token) return { entry, ok: true };
+          const res = await unsubscribeTokenFromTopic({
+            projectId: serviceAccount.projectId,
+            accessToken,
+            token: entry.token,
+            topic: entry.topic || expectedTopic,
+            fetchImpl,
+          });
+          return { entry, ok: res.ok || res.invalidToken };
+        }));
+        availableBudget = Math.max(0, availableBudget - cleanupSlice.length);
+        for (const settled of unsubResults) {
+          if (settled.status === 'fulfilled' && settled.value.ok) {
+            topicClearedKeys.push(settled.value.entry.key);
+          } else {
+            ineligibleClean = false;
+          }
+        }
+      }
+    }
+
+    if (ineligibleClean && availableBudget >= 1) {
+      const topicMessage = buildFcmV1Message({
+        topic: expectedTopic,
+        orderId,
+        notification,
+        driverUrls,
+      });
+      const topicResult = await sendFcmV1({
+        projectId: serviceAccount.projectId,
+        accessToken,
+        message: topicMessage,
+        fetchImpl,
+      });
+      availableBudget = Math.max(0, availableBudget - 1);
+      if (topicResult.ok) {
+        topicSent = true;
+        deliveryMode = unsubscribedTargets.length > 0 ? 'hybrid_topic' : 'topic';
+        successCount += topicSubscribedTargets.length;
+        remainingDirectTargets = unsubscribedTargets;
+      }
+    }
+  }
+
+  const directSlice = remainingDirectTargets.slice(0, availableBudget);
+  for (let i = 0; i < directSlice.length; i += MAX_CONCURRENCY) {
+    const batch = directSlice.slice(i, i + MAX_CONCURRENCY);
+    const results = await Promise.allSettled(batch.map(async (target) => {
       const message = buildFcmV1Message({
         token: target.token,
         orderId,
@@ -335,39 +524,84 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
       return { target, result };
     }));
 
-    for (const { target, result } of results) {
+    for (const settled of results) {
+      if (settled.status !== 'fulfilled') {
+        failureCount += 1;
+        continue;
+      }
+      const { target, result } = settled.value;
       if (result.ok) successCount += 1;
       else {
         failureCount += 1;
         if (result.invalidToken) {
-          for (const key of target.keys) staleEntries.push({ key, token: target.token });
+          for (const key of target.keys) staleKeys.push(key);
         }
       }
     }
   }
 
-  recentlyNotified.set(orderId, now + RECENT_ORDER_TTL_MS);
+  const remainingCount = Math.max(0, remainingDirectTargets.length - directSlice.length);
+  const hasMore = remainingCount > 0;
 
-  await Promise.all([
-    successCount > 0
-      ? patchRtdb(databaseUrl, ['orders', orderId], { driverPushSentAt: now }, accessToken, fetchImpl).catch(() => {})
-      : Promise.resolve(),
-    ...staleEntries.map(({ key, token }) => clearStaleTokenIfUnchanged(databaseUrl, notification.area, key, token, accessToken, fetchImpl)),
-  ]);
+  const uniqueStaleKeys = [...new Set(staleKeys)];
+  const providerCleanup = {};
+  for (const key of topicClearedKeys) {
+    providerCleanup[`${key}/fcmTopic`] = null;
+    providerCleanup[`${key}/fcmTopicSyncedAt`] = null;
+  }
+  for (const key of uniqueStaleKeys) {
+    providerCleanup[`${key}/fcmToken`] = null;
+    providerCleanup[`${key}/fcmTokenUpdatedAt`] = null;
+    providerCleanup[`${key}/fcmTopic`] = null;
+  }
+
+  const cleanupTasks = [];
+  if (Object.keys(providerCleanup).length > 0) {
+    cleanupTasks.push(patchRtdb(databaseUrl, ['providers', notification.area], providerCleanup, accessToken, fetchImpl).catch(() => {}));
+  }
+  if (!hasMore) {
+    recentlyNotified.set(orderId, now + RECENT_ORDER_TTL_MS);
+    if (successCount > 0) {
+      cleanupTasks.push(patchRtdb(databaseUrl, ['orders', orderId], { driverPushSentAt: now }, accessToken, fetchImpl).catch(() => {}));
+    }
+  }
+  if (cleanupTasks.length > 0) {
+    await Promise.all(cleanupTasks);
+  }
+
+  if (hasMore) {
+    return jsonResponse({
+      status: 'partial',
+      partial: true,
+      orderId,
+      area: notification.area,
+      targetCount: eligibleTargets.length,
+      processedCount: directSlice.length + (topicSent ? topicSubscribedTargets.length : 0),
+      remainingCount,
+      nextOffset: offset + directSlice.length,
+      successCount,
+      failureCount,
+      removedStaleTokens: uniqueStaleKeys.length,
+      deliveryMode,
+      topicSent,
+    }, 200, origin, allowed);
+  }
 
   return jsonResponse({
     status: 'sent',
     orderId,
     area: notification.area,
-    targetCount: targets.length,
+    targetCount: eligibleTargets.length,
     successCount,
     failureCount,
-    removedStaleTokens: staleEntries.length,
+    removedStaleTokens: uniqueStaleKeys.length,
+    ...(deliveryMode !== 'direct' ? { deliveryMode, topicSent } : {}),
   }, 200, origin, allowed);
 }
 
 export function resetRecentOrdersForTest() {
   recentlyNotified.clear();
+  cachedBlacklist = null;
 }
 
 export default {

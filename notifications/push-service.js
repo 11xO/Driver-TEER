@@ -89,6 +89,23 @@
         }).then((res) => res.ok).catch(() => false);
     }
 
+    function syncDriverTopicSubscription(driverData, action = 'subscribe', previousToken = '') {
+        if (!driverData || !driverData.area || !driverData.key) return Promise.resolve(false);
+        if (action !== 'subscribe' && action !== 'unsubscribe') return Promise.resolve(false);
+        const payload = {
+            area: String(driverData.area),
+            driverKey: String(driverData.key),
+            action
+        };
+        if (previousToken) payload.token = String(previousToken);
+        return fetch(`${PUSH_WORKER_URL}/api/sync-driver-topic`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            keepalive: true
+        }).then((res) => res.ok).catch(() => false);
+    }
+
     function cfg() {
         return global.TeerNotifications.config;
     }
@@ -253,6 +270,7 @@
         if (typeof global.onDriverFcmTokenUpdated === 'function') {
             global.onDriverFcmTokenUpdated(token, updatedAt);
         }
+        void syncDriverTopicSubscription(updated, 'subscribe');
     }
 
     async function ensureNativeAndroidChannel() {
@@ -397,15 +415,19 @@
             fcmToken: token,
             fcmTokenUpdatedAt: updatedAt
         });
+        void syncDriverTopicSubscription({ ...driverData, fcmToken: token }, 'subscribe');
         return { token, updatedAt };
     }
 
     async function clearDriverToken(driverData, db) {
         if (!driverData || !driverData.area || !driverData.key || !driverData.fcmToken) return;
+        const previousToken = driverData.fcmToken;
         await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
             fcmToken: null,
-            fcmTokenUpdatedAt: null
+            fcmTokenUpdatedAt: null,
+            fcmTopic: null
         });
+        void syncDriverTopicSubscription(driverData, 'unsubscribe', previousToken);
     }
 
     async function sendTestNotification() {
@@ -457,6 +479,7 @@
         initializeMessaging,
         updateDriverToken,
         clearDriverToken,
+        syncDriverTopicSubscription,
         notifyCustomerForOrder,
         ingest,
         showSystemNotification,

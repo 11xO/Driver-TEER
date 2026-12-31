@@ -5,9 +5,15 @@ let driverData = null;
 let selectedArea = null;
 let cachedAreas = [];
 let activeOrdersTab = 'active';
+let currentPage = 'home';
 let currentFilter = 'all';
+let historyVisibleLimit = 20;
 let lastNewOrdersCount = 0;
+let availableOrdersCache = {};
+let myOrdersCache = {};
 let allOrdersCache = {};
+let rxImageCache = {};
+let activeListeners = [];
 let supportWhatsapp = "01115699940";
 let currentActionOrderId = null;
 let adminMsgsCache = {};
@@ -84,6 +90,9 @@ function openImageViewerFromEl(el){
     if(!el) return;
     const src = safeImageSrc(el.dataset.src || '');
     if(src) openImageViewer(src, el.dataset.label || '');
+}
+function openPrescriptionFromEl(el){
+    if(el?.dataset?.orderId) void openPrescriptionImage(el.dataset.orderId);
 }
 function pickAreaFromEl(el){ if(el?.dataset?.area !== undefined) pickArea(el.dataset.area); }
 function showToast(msg, type='info'){
@@ -194,17 +203,38 @@ setTimeout(()=>{
     }
 }, 2200);
 
-db.ref('areas').on('value', snap=>{
+db.ref('areas').once('value').then(snap=>{
     cachedAreas = [];
     snap.forEach(c=>{
         const d = c.val();
         if(d && d.name && d.active !== false) cachedAreas.push(d.name);
     });
-});
-db.ref('settings/support/whatsapp').on('value', s=>{
+}).catch(()=>{});
+db.ref('settings/support/whatsapp').once('value').then(s=>{
     const v = s.val();
     if(v) supportWhatsapp = v;
-});
+}).catch(()=>{});
+
+function findMatchingDriverInSnapshot(snap, phone, code, area){
+    let found = null;
+    snap.forEach(c=>{
+        const p = c.val();
+        if(p && p.phone === phone && p.code === code){
+            found = { ...p, area, key: c.key };
+        }
+    });
+    return found;
+}
+
+function queryDriverCredentials(area, phone, code){
+    return db.ref(`providers/${area}`).orderByChild('phone').equalTo(phone).once('value').then(snap=>{
+        return findMatchingDriverInSnapshot(snap, phone, code, area);
+    }).catch(()=>{
+        return db.ref(`providers/${area}`).once('value').then(snap=>{
+            return findMatchingDriverInSnapshot(snap, phone, code, area);
+        });
+    });
+}
 
 function driverLogin(){
     const phone = ($id('phoneInput')||{}).value?.trim() || '';
@@ -219,31 +249,7 @@ function driverLogin(){
             showToast('🚫 الرقم ده محظور من الإدارة','error');
             return;
         }
-        db.ref(`providers/${selectedArea}`).once('value').then(snap=>{
-            let found = null;
-            snap.forEach(c=>{
-                const p = c.val();
-                if(p && p.phone === phone && p.code === code){
-                    found = { ...p, area: selectedArea, key: c.key };
-                }
-            });
-            if(found){
-                driverData = found;
-                localStorage.setItem('driver_data', JSON.stringify(driverData));
-                startApp();
-            } else {
-                showToast('رقم الموبايل أو الكود غلط','error');
-            }
-        }).catch(e=>showToast('خطأ في الاتصال','error'));
-    }).catch(()=>{
-        db.ref(`providers/${selectedArea}`).once('value').then(snap=>{
-            let found = null;
-            snap.forEach(c=>{
-                const p = c.val();
-                if(p && p.phone === phone && p.code === code){
-                    found = { ...p, area: selectedArea, key: c.key };
-                }
-            });
+        return queryDriverCredentials(selectedArea, phone, code).then(found=>{
             if(found){
                 driverData = found;
                 localStorage.setItem('driver_data', JSON.stringify(driverData));
@@ -252,10 +258,41 @@ function driverLogin(){
                 showToast('رقم الموبايل أو الكود غلط','error');
             }
         });
+    }).catch(()=>{
+        queryDriverCredentials(selectedArea, phone, code).then(found=>{
+            if(found){
+                driverData = found;
+                localStorage.setItem('driver_data', JSON.stringify(driverData));
+                startApp();
+            } else {
+                showToast('رقم الموبايل أو الكود غلط','error');
+            }
+        }).catch(()=>showToast('خطأ في الاتصال','error'));
     });
 }
 
+function registerListener(queryOrRef, event, handler){
+    queryOrRef.on(event, handler);
+    activeListeners.push({ ref: queryOrRef, event, handler });
+    return handler;
+}
+
+function detachAllDriverListeners(){
+    while(activeListeners.length){
+        const entry = activeListeners.pop();
+        try{ entry.ref.off(entry.event, entry.handler); }catch(e){}
+    }
+    driverNotifListener = null;
+}
+
 function startApp(){
+    detachAllDriverListeners();
+    availableOrdersCache = {};
+    myOrdersCache = {};
+    allOrdersCache = {};
+    rxImageCache = {};
+    historyVisibleLimit = 20;
+    currentPage = 'home';
     $id('loginSection').style.display = 'none';
     $id('appSection').style.display = 'block';
     const hour = new Date().getHours();
@@ -354,7 +391,7 @@ async function updateDriverFcmToken(messaging){
 
 function listenToDriverUpdates(){
     if(!driverData || !driverData.area || !driverData.key) return;
-    db.ref(`providers/${driverData.area}/${driverData.key}`).on('value', snap=>{
+    registerListener(db.ref(`providers/${driverData.area}/${driverData.key}`), 'value', snap=>{
         const fresh = snap.val();
         if(!fresh) return;
         driverData = { ...driverData, ...fresh, key: driverData.key, area: driverData.area };
@@ -368,7 +405,7 @@ function listenToDriverNotifications(){
     if(!driverData || !driverData.phone) return;
     const clean = driverData.phone.replace(/\D/g,'');
     if(driverNotifListener){ db.ref('user_notifications/' + clean).off('value', driverNotifListener); }
-    driverNotifListener = db.ref('user_notifications/' + clean).on('value', snap=>{
+    driverNotifListener = registerListener(db.ref('user_notifications/' + clean), 'value', snap=>{
         snap.forEach(c=>{
             const n = c.val();
             if(n && !n.read){
@@ -392,10 +429,12 @@ function listenToDriverNotifications(){
 }
 
 function switchPage(page){
+    currentPage = page;
     document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(n=>n.classList.remove('active'));
     const p = $id('page-'+page); if(p) p.classList.add('active');
     const n = $id('nav-'+page); if(n) n.classList.add('active');
+    if(page === 'home' || page === 'orders') renderOrders();
     window.scrollTo(0,0);
 }
 
@@ -408,24 +447,53 @@ function switchOrdersTab(tab){
     renderOrders();
 }
 
+function loadMoreHistoryOrders(){
+    historyVisibleLimit += 20;
+    renderOrders();
+}
+
+function syncOrdersFromCaches(){
+    allOrdersCache = { ...availableOrdersCache, ...myOrdersCache };
+    renderOrders();
+    updateStats();
+    updateWallet();
+    checkNewOrdersAlert();
+    if(pendingNotificationOrderId && allOrdersCache[pendingNotificationOrderId]){
+        const orderIdToOpen = pendingNotificationOrderId;
+        pendingNotificationOrderId = '';
+        openOrderFromNotification(orderIdToOpen);
+    }
+    if(currentActionOrderId && allOrdersCache[currentActionOrderId]){
+        updateOrderActionScreen(currentActionOrderId);
+    }
+}
+
 function listenToOrders(){
-    db.ref('orders').on('value', snap=>{
-        allOrdersCache = {};
+    if(!driverData || !driverData.area || !driverData.key) return;
+    const availableQuery = db.ref('orders').orderByChild('status').equalTo('ready_for_driver');
+    registerListener(availableQuery, 'value', snap=>{
+        const next = {};
         snap.forEach(c=>{
-            allOrdersCache[c.key] = c.val();
+            const o = c.val();
+            if(!o) return;
+            const orderArea = o.customerArea || o.from;
+            if(orderArea && orderArea !== driverData.area) return;
+            if(!orderBelongsToDriver(o)) return;
+            next[c.key] = o;
         });
-        renderOrders();
-        updateStats();
-        updateWallet();
-        checkNewOrdersAlert();
-        if(pendingNotificationOrderId && allOrdersCache[pendingNotificationOrderId]){
-            const orderIdToOpen = pendingNotificationOrderId;
-            pendingNotificationOrderId = '';
-            openOrderFromNotification(orderIdToOpen);
-        }
-        if(currentActionOrderId && allOrdersCache[currentActionOrderId]){
-            updateOrderActionScreen(currentActionOrderId);
-        }
+        availableOrdersCache = next;
+        syncOrdersFromCaches();
+    });
+
+    const myOrdersQuery = db.ref('orders').orderByChild('driverKey').equalTo(driverData.key);
+    registerListener(myOrdersQuery, 'value', snap=>{
+        const next = {};
+        snap.forEach(c=>{
+            const o = c.val();
+            if(o) next[c.key] = o;
+        });
+        myOrdersCache = next;
+        syncOrdersFromCaches();
     });
 }
 
@@ -496,7 +564,7 @@ function renderFilterTabs(){
         ordersTabs.innerHTML = buildTabsHtml(source);
     }
 }
-function setFilter(filterId){ currentFilter = filterId; renderOrders(); }
+function setFilter(filterId){ currentFilter = filterId; historyVisibleLimit = 20; renderOrders(); }
 function getActiveOrdersCount(){
     if(!driverData) return 0;
     return Object.keys(allOrdersCache).filter(id=>{
@@ -745,16 +813,45 @@ function finishOrderFromAction(orderId){
     closeOrderActions();
     setTimeout(()=>finishOrder(orderId), 300);
 }
+async function openPrescriptionImage(orderId){
+    const o = allOrdersCache[orderId];
+    if(!o || (!orderBelongsToDriver(o) && !isAssignedToCurrentDriver(o))) return;
+    if(o.rxImage){
+        const safeRx = safeImageSrc(o.rxImage);
+        if(safeRx){
+            openImageViewer(safeRx, 'روشتة الصيدلية');
+            return;
+        }
+    }
+    if(rxImageCache[orderId]){
+        openImageViewer(rxImageCache[orderId], 'روشتة الصيدلية');
+        return;
+    }
+    const rxPath = (typeof o.rxImageRef === 'string' && o.rxImageRef.trim()) ? o.rxImageRef.trim() : `order_rx_images/${orderId}`;
+    showToast('جاري تحميل صورة الروشتة...', 'info');
+    try{
+        const snap = await db.ref(rxPath).once('value');
+        const val = snap.val();
+        const rawSrc = typeof val === 'string' ? val : (val?.data || val?.url || '');
+        const safeRx = safeImageSrc(rawSrc);
+        if(!safeRx){
+            showToast('تعذر العثور على صورة الروشتة', 'error');
+            return;
+        }
+        rxImageCache[orderId] = safeRx;
+        openImageViewer(safeRx, 'روشتة الصيدلية');
+    }catch(e){
+        console.warn('Prescription fetch failed:', e);
+        showToast('تعذر تحميل صورة الروشتة، حاول تاني', 'error');
+    }
+}
 function openContentSheet(orderId){
     const o = allOrdersCache[orderId]; if(!o) return;
     const filterType = getOrderFilterType(o);
-    if(filterType === 'pharma' && o.hasRx && o.rxImage){
-        const safeRx = safeImageSrc(o.rxImage);
-        if(safeRx){
-            closeContentSheet();
-            setTimeout(()=>{ openImageViewer(safeRx, 'روشتة الصيدلية'); }, 200);
-            return;
-        }
+    if(filterType === 'pharma' && o.hasRx){
+        closeContentSheet();
+        setTimeout(()=>{ void openPrescriptionImage(orderId); }, 180);
+        return;
     }
     const sheetIcon = $id('contentSheetIcon');
     const sheetTitle = $id('contentSheetTitle');
@@ -848,7 +945,7 @@ function listenToAdminMessages(){
     adminMsgsCache = {};
     adminMsgsListenerReady = false;
     seenAdminMsgIds = new Set();
-    db.ref(`admin_messages/${driverData.area}`).on('value', snap=>{
+    registerListener(db.ref(`admin_messages/${driverData.area}`), 'value', snap=>{
         adminMsgsCache = {};
         const now = Date.now();
         const clean = driverData.phone.replace(/\D/g,'');
@@ -934,7 +1031,7 @@ function renderOrders(){
     const historyOrders = getOrdersByStatus('history');
     renderFilterTabs();
     const newContainer = $id('newOrdersContainer');
-    if(newContainer){
+    if(newContainer && currentPage === 'home'){
         if(hasReachedMaxOrders()){
             const type = getDriverType();
             const maxOrders = getMaxOrders();
@@ -946,12 +1043,21 @@ function renderOrders(){
         }
     }
     const activeContainer = $id('activeOrdersContainer');
-    if(activeContainer){
+    if(activeContainer && currentPage === 'orders' && activeOrdersTab === 'active'){
         activeContainer.innerHTML = activeOrders.length>0 ? activeOrders.map(o=>renderActiveOrderCard(o)).join('') : '<div class="empty-state" style="padding:40px 20px"><i class="fas fa-motorcycle"></i><p>لا توجد طلبات جارية</p></div>';
     }
     const historyContainer = $id('historyOrdersContainer');
-    if(historyContainer){
-        historyContainer.innerHTML = historyOrders.length>0 ? historyOrders.map(o=>renderHistoryOrderCard(o)).join('') : '<div class="empty-state" style="padding:40px 20px"><i class="fas fa-archive"></i><p>لا يوجد أرشيف بعد</p></div>';
+    if(historyContainer && currentPage === 'orders' && activeOrdersTab === 'history'){
+        if(historyOrders.length>0){
+            const visibleHistory = historyOrders.slice(0, historyVisibleLimit);
+            const remaining = historyOrders.length - visibleHistory.length;
+            const moreBtn = remaining > 0
+                ? `<button type="button" class="btn-action" style="margin:12px 0;background:rgba(139,92,246,.15);color:#c4b5fd;border:1px solid rgba(139,92,246,.35)" onclick="loadMoreHistoryOrders()"><i class="fas fa-chevron-down"></i> عرض المزيد (متبقي ${remaining})</button>`
+                : '';
+            historyContainer.innerHTML = visibleHistory.map(o=>renderHistoryOrderCard(o)).join('') + moreBtn;
+        } else {
+            historyContainer.innerHTML = '<div class="empty-state" style="padding:40px 20px"><i class="fas fa-archive"></i><p>لا يوجد أرشيف بعد</p></div>';
+        }
     }
     const cnt = $id('newOrdersCount');
     if(cnt) cnt.innerText = newOrders.length;
@@ -969,9 +1075,12 @@ function renderOrders(){
 
 function buildImagesPreviewHtml(o){
     let images = [];
+    let lazyRxBtn = '';
     if(o.hasRx && o.rxImage){
         const safeRx = safeImageSrc(o.rxImage);
         if(safeRx) images.push({src:safeRx, label:'الروشتة'});
+    } else if(o.hasRx && !o.rxImage){
+        lazyRxBtn = `<button type="button" class="order-rx-lazy-btn" data-order-id="${escapeHtml(o.id)}" onclick="event.stopPropagation();openPrescriptionFromEl(this)"><i class="fas fa-file-prescription"></i> عرض الروشتة</button>`;
     }
     if(o.items && o.items.length>0){
         o.items.forEach(item=>{
@@ -979,9 +1088,10 @@ function buildImagesPreviewHtml(o){
             if(safeItemImg) images.push({src:safeItemImg, label:item?.name || ''});
         });
     }
-    if(images.length === 0) return '';
+    if(images.length === 0 && !lazyRxBtn) return '';
     const maxShow = 3;
     let html = '<div class="order-images-preview">';
+    html += lazyRxBtn;
     images.slice(0, maxShow).forEach(img=>{
         const safeSrc = escapeHtml(img.src);
         const safeLabel = escapeHtml(img.label);
@@ -1104,6 +1214,8 @@ async function acceptOrder(id){
                 return {
                     ...current,
                     status: 'active',
+                    areaStatus: null,
+                    driverStatus: `${driverData.key}:active`,
                     ...(current.isShipping ? { shipStatus: 'accepted' } : {}),
                     driverKey: driverData.key,
                     driverName: driverData.name,
@@ -1144,6 +1256,7 @@ function finishOrder(id){
                 return {
                     ...current,
                     status: 'completed',
+                    driverStatus: `${driverData.key}:completed`,
                     ...(current.isShipping ? { shipStatus: 'delivered' } : {}),
                     completedAt: Date.now()
                 };
@@ -1195,7 +1308,9 @@ async function updateWallet(){
         commission += orderComm;
         ordersCount++;
     });
-    const settled = await getSettledDebtFromFirebase();
+    const settled = driverData && driverData.settledDebt !== undefined
+        ? (Number(driverData.settledDebt) || 0)
+        : await getSettledDebtFromFirebase();
     const debt = Math.max(0, commission - settled);
     const w1 = $id('walletMiniValue'); if(w1) w1.innerText = Math.round(earnedToday);
     const w2 = $id('walletBigValue'); if(w2) w2.innerText = Math.round(earnedToday);
@@ -1383,6 +1498,7 @@ function logout(){
                 showToast('تعذر حذف ربط الإشعارات من الحساب', 'error');
             })
             .then(()=>{
+                detachAllDriverListeners();
                 localStorage.removeItem('driver_data');
                 location.reload();
             });

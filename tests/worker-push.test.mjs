@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildCustomerFcmV1Message,
   buildCustomerOrderNotification,
+  buildDriverTopicName,
   buildFcmV1Message,
   buildOrderNotification,
   collectEligibleDriverTargets,
@@ -287,7 +288,7 @@ test('Worker sends FCM HTTP v1 pushes with image, marks order notified, clears s
   assert.equal(fcmCalls.length, 2);
   assert.equal(fcmCalls[0].message.webpush.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
   assert.ok(patches.some((item) => item.url.endsWith('/orders/ord_1.json') && item.body.driverPushSentAt === now));
-  assert.ok(patches.some((item) => item.url.includes('/d2.json') && item.body.fcmToken === null));
+  assert.ok(patches.some((item) => item.url.includes('/providers/') && item.url.endsWith('.json') && item.body['d2/fcmToken'] === null && item.body['d2/fcmTopic'] === null));
 });
 
 test('isInvalidTokenError detects UNREGISTERED and INVALID_ARGUMENT responses only', () => {
@@ -422,4 +423,183 @@ test('Worker /api/notify-customer sends pushes, dedups, checks status, clears st
   }), env, { fetchImpl: mockFetch, nowMs: () => now + 2000, useTokenCache: false });
   assert.equal((await stale.json()).removedStaleToken, true);
   assert.ok(patches.some((p) => p.url.endsWith('/customers/01012345678.json') && p.body.fcmToken === null));
+});
+
+test('buildDriverTopicName generates deterministic ASCII-safe FCM topics for Arabic areas', async () => {
+  const t1 = await buildDriverTopicName('برج النور', 'tuktuk');
+  const t2 = await buildDriverTopicName('  برج النور  ', 'tuktuk');
+  const t3 = await buildDriverTopicName('برج النور', 'delegate');
+  assert.equal(t1, t2);
+  assert.notEqual(t1, t3);
+  assert.match(t1, /^teer_[a-f0-9]{16}_tuktuk$/);
+  assert.match(t3, /^teer_[a-f0-9]{16}_delegate$/);
+});
+
+test('Worker /api/sync-driver-topic subscribes eligible drivers and unsubscribes blacklisted drivers', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const sa = await generateTestServiceAccount();
+  const topicCalls = [];
+  const patches = [];
+  const env = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: sa.json,
+    ALLOWED_ORIGINS: 'https://11xo.github.io,https://localhost',
+    FIREBASE_DATABASE_URL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
+  };
+
+  let currentDriver = { role: 'سائق توك توك', phone: '01000000001', fcmToken: 'tok-drv-1' };
+  let currentBlacklist = {};
+
+  const mockFetch = async (url, options = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'mock', expires_in: 3600 });
+    if (url.includes('/providers/') && (!options.method || options.method === 'GET')) return Response.json(currentDriver);
+    if (url.includes('/providers/') && options.method === 'PATCH') {
+      patches.push(JSON.parse(options.body));
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/blacklist.json')) return Response.json(currentBlacklist);
+    if (url.includes('/topicSubscriptions')) {
+      topicCalls.push({ method: options.method, url });
+      return Response.json({ topicName: 'ok' });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const expectedTopic = await buildDriverTopicName('برج النور', 'tuktuk');
+  const subRes = await handleRequest(new Request('https://worker.test/api/sync-driver-topic', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ area: 'برج النور', driverKey: 'd1', action: 'subscribe' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => 1000, useTokenCache: false });
+  const subData = await subRes.json();
+  assert.equal(subData.status, 'subscribed');
+  assert.equal(subData.topic, expectedTopic);
+  assert.equal(topicCalls[0].method, 'POST');
+  assert.ok(patches[0].fcmTopic === expectedTopic);
+
+  currentDriver = { ...currentDriver, fcmTopic: expectedTopic };
+  currentBlacklist = { '01000000001': true };
+  const unsubRes = await handleRequest(new Request('https://worker.test/api/sync-driver-topic', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ area: 'برج النور', driverKey: 'd1', action: 'subscribe' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => 2000, useTokenCache: false });
+  const unsubData = await unsubRes.json();
+  assert.equal(unsubData.status, 'unsubscribed');
+  assert.equal(unsubData.eligible, false);
+  assert.equal(topicCalls[1].method, 'DELETE');
+  assert.equal(patches[1].fcmTopic, null);
+});
+
+test('Worker uses hybrid topic send when eligible drivers exceed subrequest budget and unsubscribes blacklisted topic holders', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const sa = await generateTestServiceAccount();
+  const now = 1_750_000_000_000;
+  const expectedTopic = await buildDriverTopicName('مدينة نصر', 'delegate');
+  const providers = {};
+  for (let i = 0; i < 48; i += 1) {
+    providers[`d${i}`] = { role: 'مندوب عام', phone: `0100000${String(i).padStart(4, '0')}`, fcmToken: `tok-${i}`, fcmTopic: expectedTopic };
+  }
+  providers.direct1 = { role: 'مندوب عام', phone: '01099990001', fcmToken: 'tok-direct-1' };
+  providers.banned1 = { role: 'مندوب عام', phone: '01088880001', fcmToken: 'tok-banned-1', fcmTopic: expectedTopic };
+
+  const fcmMessages = [];
+  const topicDeletes = [];
+  const env = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: sa.json,
+    ALLOWED_ORIGINS: 'https://11xo.github.io,https://localhost',
+    FIREBASE_DATABASE_URL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
+  };
+
+  const mockFetch = async (url, options = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'mock', expires_in: 3600 });
+    if (url.endsWith('/orders/ord_h1.json') && (!options.method || options.method === 'GET')) {
+      return Response.json({ status: 'ready_for_driver', type: 'طلب ماركت', orderType: 'market', customerArea: 'مدينة نصر', from: 'A', to: 'B', time: now - 1000 });
+    }
+    if (url.endsWith('/orders/ord_h1.json') && options.method === 'PATCH') return Response.json({ ok: true });
+    if (url.includes('/providers/') && (!options.method || options.method === 'GET')) return Response.json(providers);
+    if (url.includes('/providers/') && options.method === 'PATCH') return Response.json({ ok: true });
+    if (url.endsWith('/blacklist.json')) return Response.json({ '01088880001': true });
+    if (url.includes('/topicSubscriptions') && options.method === 'DELETE') {
+      topicDeletes.push(url);
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/messages:send')) {
+      fcmMessages.push(JSON.parse(options.body).message);
+      return Response.json({ name: 'ok' });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const res = await handleRequest(new Request('https://worker.test/api/notify-drivers', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_h1' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false });
+  const data = await res.json();
+  assert.equal(data.status, 'sent');
+  assert.equal(data.deliveryMode, 'hybrid_topic');
+  assert.equal(data.topicSent, true);
+  assert.equal(data.successCount, 49);
+  assert.equal(topicDeletes.length, 1);
+  assert.equal(fcmMessages.length, 2);
+  assert.equal(fcmMessages[0].topic, expectedTopic);
+  assert.equal(fcmMessages[1].token, 'tok-direct-1');
+});
+
+test('Worker returns partial continuation when unsubscribed drivers exceed subrequest budget', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const sa = await generateTestServiceAccount();
+  const now = 1_750_000_000_000;
+  const providers = {};
+  for (let i = 0; i < 45; i += 1) {
+    providers[`d${i}`] = { role: 'مندوب عام', phone: `0100000${String(i).padStart(4, '0')}`, fcmToken: `tok-${i}` };
+  }
+  const fcmCalls = [];
+  const env = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: sa.json,
+    ALLOWED_ORIGINS: 'https://11xo.github.io,https://localhost',
+    FIREBASE_DATABASE_URL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
+  };
+  let orderPatched = false;
+  const mockFetch = async (url, options = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'mock', expires_in: 3600 });
+    if (url.endsWith('/orders/ord_p1.json') && (!options.method || options.method === 'GET')) {
+      return Response.json({ status: 'ready_for_driver', type: 'طلب ماركت', orderType: 'market', customerArea: 'مدينة نصر', from: 'A', to: 'B', time: now - 1000 });
+    }
+    if (url.endsWith('/orders/ord_p1.json') && options.method === 'PATCH') {
+      orderPatched = true;
+      return Response.json({ ok: true });
+    }
+    if (url.includes('/providers/') && (!options.method || options.method === 'GET')) return Response.json(providers);
+    if (url.endsWith('/blacklist.json')) return Response.json({});
+    if (url.endsWith('/messages:send')) {
+      fcmCalls.push(JSON.parse(options.body).message.token);
+      if (fcmCalls.length === 1) return Response.json({ error: { status: 'INTERNAL' } }, { status: 500 });
+      return Response.json({ name: 'ok' });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const first = await (await handleRequest(new Request('https://worker.test/api/notify-drivers', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_p1' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false })).json();
+  assert.equal(first.status, 'partial');
+  assert.equal(first.partial, true);
+  assert.equal(first.failureCount, 1);
+  assert.ok(first.nextOffset > 0 && first.remainingCount > 0);
+  assert.equal(orderPatched, false);
+
+  const second = await (await handleRequest(new Request('https://worker.test/api/notify-drivers', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_p1', offset: first.nextOffset }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now + 500, useTokenCache: false })).json();
+  assert.equal(second.status, 'sent');
+  assert.equal(orderPatched, true);
+  assert.equal(fcmCalls.length, 45);
 });

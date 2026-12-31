@@ -32,6 +32,24 @@ export function getDriverType(driver) {
   return 'delegate';
 }
 
+export function getDriverTypeForOrder(order) {
+  const filter = getOrderFilterType(order);
+  if (filter === 'trip') return 'tuktuk';
+  if (filter === 'shipping' || order?.isShipping) return 'shipping';
+  return 'delegate';
+}
+
+export async function buildDriverTopicName(area, driverType) {
+  const normalizedArea = String(area || '').trim().toLowerCase();
+  const safeType = driverType === 'tuktuk' || driverType === 'shipping' ? driverType : 'delegate';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedArea));
+  const hex16 = [...new Uint8Array(digest)]
+    .slice(0, 8)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `teer_${hex16}_${safeType}`;
+}
+
 export function getOrderFilterType(order) {
   if (!order || typeof order !== 'object') return 'other';
   const type = typeof order.type === 'string' ? order.type.trim() : '';
@@ -86,17 +104,20 @@ export function buildOrderNotification(order) {
   };
 }
 
+export function isDriverEligible(driver, blacklist = {}) {
+  if (!driver || typeof driver !== 'object') return false;
+  if (driver.active === false || driver.isSuspended === true || driver.blocked === true) return false;
+  const phone = cleanPhone(driver.phone);
+  if (phone && blacklist && blacklist[phone] !== null && blacklist[phone] !== undefined) return false;
+  return true;
+}
+
 export function collectEligibleDriverTargets(providers, order, blacklist = {}) {
   if (!providers || typeof providers !== 'object' || !order || typeof order !== 'object') return [];
   const targetsByToken = new Map();
 
   for (const [key, driver] of Object.entries(providers)) {
-    if (!driver || typeof driver !== 'object') continue;
-    if (driver.active === false || driver.isSuspended === true || driver.blocked === true) continue;
-
-    const phone = cleanPhone(driver.phone);
-    if (phone && blacklist && blacklist[phone] !== null && blacklist[phone] !== undefined) continue;
-
+    if (!isDriverEligible(driver, blacklist)) continue;
     if (!orderBelongsToDriver(order, driver)) continue;
 
     const token = typeof driver.fcmToken === 'string' ? driver.fcmToken.trim() : '';
@@ -110,7 +131,50 @@ export function collectEligibleDriverTargets(providers, order, blacklist = {}) {
   return [...targetsByToken.values()];
 }
 
-export function buildFcmV1Message({ token, orderId, notification, driverUrls }) {
+export function collectDriverTopicState(providers, order, blacklist = {}, expectedTopic = '') {
+  const eligibleTargets = [];
+  const topicSubscribedTargets = [];
+  const unsubscribedTargets = [];
+  const ineligibleSubscribedDrivers = [];
+
+  if (!providers || typeof providers !== 'object' || !order || typeof order !== 'object') {
+    return { eligibleTargets, topicSubscribedTargets, unsubscribedTargets, ineligibleSubscribedDrivers };
+  }
+
+  const targetsByToken = new Map();
+  for (const [key, driver] of Object.entries(providers)) {
+    if (!driver || typeof driver !== 'object') continue;
+    const token = typeof driver.fcmToken === 'string' ? driver.fcmToken.trim() : '';
+    const eligible = isDriverEligible(driver, blacklist) && orderBelongsToDriver(order, driver);
+    const matchesTopic = Boolean(expectedTopic && driver.fcmTopic === expectedTopic);
+
+    if (!eligible) {
+      if (matchesTopic) {
+        ineligibleSubscribedDrivers.push({ key, token, topic: driver.fcmTopic });
+      }
+      continue;
+    }
+
+    if (!token) continue;
+    const existing = targetsByToken.get(token);
+    if (existing) {
+      existing.keys.push(key);
+      if (matchesTopic) existing.topicSubscribed = true;
+    } else {
+      targetsByToken.set(token, { token, keys: [key], topicSubscribed: matchesTopic });
+    }
+  }
+
+  for (const target of targetsByToken.values()) {
+    eligibleTargets.push({ token: target.token, keys: target.keys });
+    if (target.topicSubscribed) topicSubscribedTargets.push({ token: target.token, keys: target.keys });
+    else unsubscribedTargets.push({ token: target.token, keys: target.keys });
+  }
+
+  return { eligibleTargets, topicSubscribedTargets, unsubscribedTargets, ineligibleSubscribedDrivers };
+}
+
+export function buildFcmV1Message({ token, topic, orderId, notification, driverUrls }) {
   const tag = `order-${orderId}`;
   const orderType = notification.orderType || 'other';
   const category = notification.category || 'orders';
@@ -120,7 +184,7 @@ export function buildFcmV1Message({ token, orderId, notification, driverUrls }) 
 
   return {
     message: {
-      token,
+      ...(topic ? { topic } : { token }),
       notification: {
         title: notification.title,
         body: notification.body,
