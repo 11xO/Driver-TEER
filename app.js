@@ -278,6 +278,12 @@ function startApp(){
     window.driverData = driverData;
     window.getLatestNewOrdersCount = () => lastNewOrdersCount;
     window.openOrderFromNotification = openOrderFromNotification;
+    window.onDriverFcmTokenUpdated = (token, updatedAt) => {
+        if(!driverData || !token) return;
+        driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt || Date.now() };
+        window.driverData = driverData;
+        localStorage.setItem('driver_data', JSON.stringify(driverData));
+    };
     if(window.TeerNotifications){
         TeerNotifications.ui.init();
         TeerNotifications.store.load(driverData.phone);
@@ -1385,8 +1391,19 @@ function logout(){
 document.addEventListener('visibilitychange', ()=>{
     if(!document.hidden){
         renderOrders(); updateStats(); updateWallet();
+        if(window.TeerNotifications?.push?.isNative?.()){
+            TeerNotifications.push.refreshNativePermission().then((perm)=>{
+                updateNotifStatus();
+                if(perm === 'granted' && driverData && !driverData.fcmToken){
+                    initializeFirebaseMessaging()
+                        .then((messaging)=>{ if(messaging) return updateDriverFcmToken(messaging); })
+                        .catch(()=>{});
+                }
+            }).catch(()=>{});
+            return;
+        }
         if('serviceWorker' in navigator && window.TeerNotifications?.push){
-            registerAppServiceWorker().then((reg)=>reg.update()).catch(()=>{});
+            registerAppServiceWorker().then((reg)=>{ if(reg) reg.update(); }).catch(()=>{});
             if(driverData && 'Notification' in window && Notification.permission === 'granted' && !driverData.fcmToken){
                 initializeFirebaseMessaging()
                     .then((messaging)=>{ if(messaging) return updateDriverFcmToken(messaging); })

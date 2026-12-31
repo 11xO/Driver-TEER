@@ -10,6 +10,33 @@
     let nativeSetupPromise = null;
     let nativePermissionState = 'default';
     let nativeTokenCache = null;
+    let nativeTokenWaiters = [];
+
+    function resolveNativeTokenWaiters(value) {
+        const waiters = nativeTokenWaiters;
+        nativeTokenWaiters = [];
+        for (const resolve of waiters) {
+            resolve(value || null);
+        }
+    }
+
+    function waitForNativeToken(timeoutMs = 8000) {
+        if (nativeTokenCache) return Promise.resolve(nativeTokenCache);
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (value) => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                resolve(value || null);
+            };
+            const timer = setTimeout(() => {
+                nativeTokenWaiters = nativeTokenWaiters.filter((fn) => fn !== finish);
+                finish(null);
+            }, timeoutMs);
+            nativeTokenWaiters.push(finish);
+        });
+    }
 
     function isNative() {
         try {
@@ -213,7 +240,7 @@
 
     async function saveNativeToken(token) {
         const driverData = global.driverData;
-        const db = global.db;
+        const db = global.db || (global.firebase && typeof global.firebase.database === 'function' ? global.firebase.database() : null);
         if (!token || !driverData || !driverData.area || !driverData.key || !db) return;
         const updatedAt = Date.now();
         await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
@@ -223,6 +250,9 @@
         const updated = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
         global.driverData = updated;
         localStorage.setItem('driver_data', JSON.stringify(updated));
+        if (typeof global.onDriverFcmTokenUpdated === 'function') {
+            global.onDriverFcmTokenUpdated(token, updatedAt);
+        }
     }
 
     async function ensureNativeAndroidChannel() {
@@ -253,12 +283,14 @@
                     const value = token && token.value ? String(token.value).trim() : '';
                     if (!value) return;
                     nativeTokenCache = value;
+                    resolveNativeTokenWaiters(value);
                     saveNativeToken(value).catch((err) => {
                         console.error('Failed to save native FCM token:', err);
                     });
                 });
                 await plugin.addListener('registrationError', (err) => {
                     console.error('Native push registration error:', err);
+                    resolveNativeTokenWaiters(null);
                 });
                 await plugin.addListener('pushNotificationReceived', (notification) => {
                     const data = notification?.data || {};
@@ -311,8 +343,9 @@
         nativePermissionState = mapNativePermission(status.receive);
         if (nativePermissionState === 'granted') {
             await plugin.register();
-            if (nativeTokenCache) {
-                await saveNativeToken(nativeTokenCache);
+            const token = nativeTokenCache || await waitForNativeToken(8000);
+            if (token) {
+                await saveNativeToken(token);
             }
         }
         return nativePermissionState;
@@ -346,9 +379,10 @@
         if (isNative()) {
             const plugin = nativePush();
             if (plugin) await plugin.register();
-            if (nativeTokenCache) {
-                await saveNativeToken(nativeTokenCache);
-                return { token: nativeTokenCache, updatedAt: Date.now() };
+            const token = nativeTokenCache || await waitForNativeToken(8000);
+            if (token) {
+                await saveNativeToken(token);
+                return { token, updatedAt: Date.now() };
             }
             return { token: driverData.fcmToken || '', updatedAt: Date.now() };
         }
