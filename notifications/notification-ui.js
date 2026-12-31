@@ -19,6 +19,9 @@
     }
 
     function getPermissionState() {
+        if (global.TeerNotifications?.push?.getPermissionStatus) {
+            return global.TeerNotifications.push.getPermissionStatus();
+        }
         if (!('Notification' in window)) return 'unsupported';
         return Notification.permission;
     }

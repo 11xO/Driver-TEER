@@ -291,7 +291,14 @@ function startApp(){
     listenToDriverNotifications();
     initializeFirebaseMessaging()
         .then(messaging=>{
-            if(messaging && Notification.permission === 'granted') return updateDriverFcmToken(messaging);
+            if(!messaging) return undefined;
+            if(TeerNotifications.push.isNative()){
+                return TeerNotifications.push.refreshNativePermission().then(perm=>{
+                    updateNotifStatus();
+                    if(perm === 'granted') return updateDriverFcmToken(messaging);
+                });
+            }
+            if(Notification.permission === 'granted') return updateDriverFcmToken(messaging);
         })
         .catch(error=>{
             console.error('Failed to initialize Firebase messaging:', error);
@@ -1305,9 +1312,22 @@ function showSuccess(title, msg){
 function closeSuccess(){ $id('successOverlay').classList.remove('show'); $id('successModal').classList.remove('show'); }
 
 async function requestNotifPermission(){
-    if(!('Notification' in window)){ showToast('المتصفح مش بيدعم الإشعارات','error'); return; }
+    const pushApi = window.TeerNotifications?.push;
+    const isNative = Boolean(pushApi && pushApi.isNative && pushApi.isNative());
+    if(!isNative && !('Notification' in window)){ showToast('المتصفح مش بيدعم الإشعارات','error'); return; }
     if(!driverData || !driverData.area || !driverData.key){ showToast('سجّل الدخول أولاً لتفعيل إشعارات الطلبات','error'); return; }
     try{
+        if(isNative){
+            const perm = await pushApi.requestNativePermission();
+            updateNotifStatus();
+            if(window.TeerNotifications?.ui) TeerNotifications.ui.renderCenter();
+            if(perm !== 'granted'){
+                showToast('لازم توافق على الإشعارات','error');
+                return;
+            }
+            showToast('✅ تم تفعيل إشعارات الطلبات','success');
+            return;
+        }
         const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
         if(perm !== 'granted'){
             showToast('لازم توافق على الإشعارات','error');
@@ -1327,11 +1347,13 @@ async function requestNotifPermission(){
     }
 }
 function updateNotifStatus(){
-    if(!('Notification' in window)) return;
-    const label = Notification.permission === 'granted'
+    const pushApi = window.TeerNotifications?.push;
+    const perm = pushApi?.getPermissionStatus ? pushApi.getPermissionStatus() : (('Notification' in window) ? Notification.permission : 'unsupported');
+    if(perm === 'unsupported' && !pushApi?.isNative?.()) return;
+    const label = perm === 'granted'
         ? 'مفعّلة ✅'
-        : Notification.permission === 'denied'
-            ? 'مرفوضة من المتصفح'
+        : perm === 'denied'
+            ? 'مرفوضة من الإعدادات'
             : 'غير مفعّلة';
     if($id('profileNotifStatus')) $id('profileNotifStatus').innerText = label;
 }

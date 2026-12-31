@@ -3,9 +3,54 @@
 
     const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
     const PUSH_WORKER_URL = 'https://teer-driver-push.zezozezo2000a.workers.dev';
+    const ANDROID_CHANNEL_ID = 'teer_orders';
     let messagingSetupPromise = null;
     let serviceWorkerRegistrationPromise = null;
     let swMessageListenerBound = false;
+    let nativeSetupPromise = null;
+    let nativePermissionState = 'default';
+    let nativeTokenCache = null;
+
+    function isNative() {
+        try {
+            return Boolean(
+                global.Capacitor &&
+                typeof global.Capacitor.isNativePlatform === 'function' &&
+                global.Capacitor.isNativePlatform() &&
+                global.Capacitor.Plugins &&
+                global.Capacitor.Plugins.PushNotifications
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    function nativePush() {
+        return global.Capacitor && global.Capacitor.Plugins ? global.Capacitor.Plugins.PushNotifications : null;
+    }
+
+    function mapNativePermission(receive) {
+        if (receive === 'granted') return 'granted';
+        if (receive === 'denied') return 'denied';
+        return 'default';
+    }
+
+    function getPermissionStatus() {
+        if (isNative()) return nativePermissionState;
+        if (!('Notification' in window)) return 'unsupported';
+        return Notification.permission;
+    }
+
+    async function refreshNativePermission() {
+        if (!isNative()) return getPermissionStatus();
+        try {
+            const status = await nativePush().checkPermissions();
+            nativePermissionState = mapNativePermission(status && status.receive);
+        } catch {
+            nativePermissionState = 'default';
+        }
+        return nativePermissionState;
+    }
 
     function notifyCustomerForOrder(orderId, event) {
         if (!orderId || (event !== 'accepted' && event !== 'completed')) return Promise.resolve(false);
@@ -55,6 +100,9 @@
     }
 
     function registerServiceWorker() {
+        if (isNative()) {
+            return Promise.resolve(null);
+        }
         if (!('serviceWorker' in navigator)) {
             return Promise.reject(new Error('Service workers are not supported'));
         }
@@ -95,11 +143,13 @@
     }
 
     async function showSystemNotification(notif) {
+        if (isNative()) return false;
         if (!('serviceWorker' in navigator) || !('Notification' in window) || Notification.permission !== 'granted') {
             return false;
         }
         try {
             const reg = await registerServiceWorker();
+            if (!reg) return false;
             const target = reg.active || reg.waiting || reg.installing;
             if (target) {
                 target.postMessage({
@@ -161,7 +211,117 @@
         }, { notifyPopup: true, notifySystemIfHidden: true, vibrate: true, sound: true });
     }
 
+    async function saveNativeToken(token) {
+        const driverData = global.driverData;
+        const db = global.db;
+        if (!token || !driverData || !driverData.area || !driverData.key || !db) return;
+        const updatedAt = Date.now();
+        await db.ref(`providers/${driverData.area}/${driverData.key}`).update({
+            fcmToken: token,
+            fcmTokenUpdatedAt: updatedAt
+        });
+        const updated = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
+        global.driverData = updated;
+        localStorage.setItem('driver_data', JSON.stringify(updated));
+    }
+
+    async function ensureNativeAndroidChannel() {
+        const plugin = nativePush();
+        if (!plugin || typeof plugin.createChannel !== 'function') return;
+        try {
+            await plugin.createChannel({
+                id: ANDROID_CHANNEL_ID,
+                name: 'إشعارات طلبات سائق TEER',
+                description: 'تنبيهات الطلبات الجديدة والتوصيلات',
+                importance: 5,
+                visibility: 1,
+                sound: 'default',
+                vibration: true
+            });
+        } catch {
+            // Channel may already exist.
+        }
+    }
+
+    async function initializeNativeMessaging() {
+        if (!nativeSetupPromise) {
+            nativeSetupPromise = (async () => {
+                const plugin = nativePush();
+                if (!plugin) return null;
+                await ensureNativeAndroidChannel();
+                await plugin.addListener('registration', (token) => {
+                    const value = token && token.value ? String(token.value).trim() : '';
+                    if (!value) return;
+                    nativeTokenCache = value;
+                    saveNativeToken(value).catch((err) => {
+                        console.error('Failed to save native FCM token:', err);
+                    });
+                });
+                await plugin.addListener('registrationError', (err) => {
+                    console.error('Native push registration error:', err);
+                });
+                await plugin.addListener('pushNotificationReceived', (notification) => {
+                    const data = notification?.data || {};
+                    ingest({
+                        id: data.tag || (data.orderId ? `order-${data.orderId}` : undefined),
+                        category: data.category || (data.orderId ? 'orders' : 'system'),
+                        orderType: data.orderType || '',
+                        orderId: data.orderId || '',
+                        title: notification?.title || data.title || '🔔 طلب جديد في منطقتك!',
+                        body: notification?.body || data.body || 'وصلك إشعار جديد',
+                        pickup: data.pickup || '',
+                        dropoff: data.dropoff || '',
+                        area: data.area || '',
+                        icon: data.icon || cfg().ASSETS.icon,
+                        badge: data.badge || cfg().ASSETS.badge,
+                        image: data.image || cfg().ASSETS.image,
+                        url: data.url || './index.html',
+                        time: Date.now(),
+                        read: false
+                    }, { notifyPopup: true, notifySystemIfHidden: false, vibrate: true, sound: true });
+                });
+                await plugin.addListener('pushNotificationActionPerformed', (action) => {
+                    const notification = action?.notification || {};
+                    const data = notification.data || {};
+                    if (data.orderId && typeof global.openOrderFromNotification === 'function') {
+                        global.openOrderFromNotification(data.orderId);
+                    }
+                });
+                await refreshNativePermission();
+                if (nativePermissionState === 'granted') {
+                    await plugin.register();
+                }
+                return { native: true };
+            })().catch((error) => {
+                nativeSetupPromise = null;
+                throw error;
+            });
+        }
+        return nativeSetupPromise;
+    }
+
+    async function requestNativePermission() {
+        const plugin = nativePush();
+        if (!plugin) return 'unsupported';
+        await initializeNativeMessaging();
+        let status = await plugin.checkPermissions();
+        if (status.receive !== 'granted') {
+            status = await plugin.requestPermissions();
+        }
+        nativePermissionState = mapNativePermission(status.receive);
+        if (nativePermissionState === 'granted') {
+            await plugin.register();
+            if (nativeTokenCache) {
+                await saveNativeToken(nativeTokenCache);
+            }
+        }
+        return nativePermissionState;
+    }
+
     async function initializeMessaging() {
+        if (isNative()) {
+            return initializeNativeMessaging();
+        }
         if (!messagingSetupPromise) {
             messagingSetupPromise = (async () => {
                 if (!('Notification' in window) || !global.firebase?.messaging || !await global.firebase.messaging.isSupported()) {
@@ -182,6 +342,15 @@
     async function updateDriverToken(driverData, db, messaging) {
         if (!driverData || !driverData.area || !driverData.key) {
             throw new Error('A signed-in driver is required to save the FCM token');
+        }
+        if (isNative()) {
+            const plugin = nativePush();
+            if (plugin) await plugin.register();
+            if (nativeTokenCache) {
+                await saveNativeToken(nativeTokenCache);
+                return { token: nativeTokenCache, updatedAt: Date.now() };
+            }
+            return { token: driverData.fcmToken || '', updatedAt: Date.now() };
         }
         const serviceWorkerRegistration = await registerServiceWorker();
         const token = await messaging.getToken({
@@ -246,6 +415,10 @@
     global.TeerNotifications.push = {
         FCM_VAPID_KEY,
         PUSH_WORKER_URL,
+        isNative,
+        getPermissionStatus,
+        refreshNativePermission,
+        requestNativePermission,
         registerServiceWorker,
         initializeMessaging,
         updateDriverToken,

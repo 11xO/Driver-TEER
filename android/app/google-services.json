@@ -1,0 +1,98 @@
+{
+  "project_info": {
+    "project_number": "768819804736",
+    "firebase_url": "https://family-4ff2a-default-rtdb.firebaseio.com",
+    "project_id": "family-4ff2a",
+    "storage_bucket": "family-4ff2a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:768819804736:android:8e0b7371e0c8cd2be23da5",
+        "android_client_info": {
+          "package_name": "com.mashwar.driver"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "768819804736-r5hlrogslv5ornk3svl2stpj50dbc8nv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCZXqA-t4apf4BBmaiBSvHlmy7FcCHs80o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "768819804736-r5hlrogslv5ornk3svl2stpj50dbc8nv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:768819804736:android:56f648cd2c052530e23da5",
+        "android_client_info": {
+          "package_name": "com.teer.customer"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "768819804736-r5hlrogslv5ornk3svl2stpj50dbc8nv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCZXqA-t4apf4BBmaiBSvHlmy7FcCHs80o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "768819804736-r5hlrogslv5ornk3svl2stpj50dbc8nv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:768819804736:android:5e3cc50e86f1c0eae23da5",
+        "android_client_info": {
+          "package_name": "com.teer.driver"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "768819804736-r5hlrogslv5ornk3svl2stpj50dbc8nv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCZXqA-t4apf4BBmaiBSvHlmy7FcCHs80o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "768819804736-r5hlrogslv5ornk3svl2stpj50dbc8nv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

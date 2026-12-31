@@ -173,6 +173,7 @@ test('buildFcmV1Message includes TEER image, badge, category metadata, and actio
   assert.equal(payload.message.webpush.fcm_options.link, 'https://11xo.github.io/Driver-TEER/#orders?orderId=order-123');
   assert.equal(payload.message.android.priority, 'high');
   assert.equal(payload.message.android.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
+  assert.equal(payload.message.android.notification.channel_id, 'teer_orders');
 });
 
 test('createServiceAccountJwt signs a valid RS256 assertion using Web Crypto', async () => {
@@ -332,6 +333,7 @@ test('buildCustomerOrderNotification and buildCustomerFcmV1Message build valid c
   assert.equal(payload.message.webpush.headers.TTL, '3600');
   assert.equal(payload.message.webpush.fcm_options.link, 'https://11xo.github.io/TEER/#orders');
   assert.equal(payload.message.android.ttl, '3600s');
+  assert.equal(payload.message.android.notification.channel_id, 'teer_orders');
 });
 
 test('Worker /api/notify-customer sends pushes, dedups, checks status, clears stale tokens, and rejects bad origins', async () => {
