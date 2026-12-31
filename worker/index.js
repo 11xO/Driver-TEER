@@ -25,16 +25,35 @@ import {
 const DEFAULT_DATABASE_URL = 'https://family-4ff2a-default-rtdb.firebaseio.com';
 const DEFAULT_DRIVER_APP_ORIGIN = 'https://11xo.github.io/Driver-TEER/';
 const DEFAULT_CUSTOMER_APP_ORIGIN = 'https://11xo.github.io/TEER/';
-const DEFAULT_ALLOWED_ORIGINS = 'https://11xo.github.io,https://localhost';
+const DEFAULT_ALLOWED_ORIGINS = 'https://11xo.github.io,https://localhost,https://family-4ff2a.web.app,https://family-4ff2a.firebaseapp.com,https://teer-driver-4ff2a.web.app,https://teer-driver-4ff2a.firebaseapp.com';
 const MAX_ORDER_AGE_MS = 10 * 60 * 1000;
 const MAX_CONCURRENCY = 15;
 const MAX_EXTERNAL_SUBREQUESTS = 46;
 const RESERVED_FINAL_PATCH_SUBREQUESTS = 2;
 const RECENT_ORDER_TTL_MS = 5 * 60 * 1000;
 const BLACKLIST_CACHE_TTL_MS = 30 * 1000;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
 const recentlyNotified = new Map();
+const rateLimitBuckets = new Map();
 let cachedBlacklist = null;
+
+function clientIpFrom(request) {
+  return request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
+}
+
+function checkRateLimit(bucketKey, limit, windowMs, now) {
+  let entry = rateLimitBuckets.get(bucketKey);
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + windowMs };
+    rateLimitBuckets.set(bucketKey, entry);
+  }
+  entry.count += 1;
+  if (entry.count > limit) {
+    return { limited: true, retryAfterSeconds: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  return { limited: false, retryAfterSeconds: 0 };
+}
 
 function pruneRecent(now) {
   for (const [orderId, expiresAt] of recentlyNotified) {
@@ -68,6 +87,8 @@ function corsHeaders(origin, allowed) {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
     Vary: 'Origin',
   };
   if (origin && allowed.has(origin)) {
@@ -79,10 +100,10 @@ function corsHeaders(origin, allowed) {
   return headers;
 }
 
-function jsonResponse(payload, status, origin, allowed) {
+function jsonResponse(payload, status, origin, allowed, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: corsHeaders(origin, allowed),
+    headers: { ...corsHeaders(origin, allowed), ...extraHeaders },
   });
 }
 
@@ -144,7 +165,7 @@ async function clearStaleCustomerTokenIfUnchanged(databaseUrl, phone, staleToken
   }
 }
 
-async function handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache }) {
+async function handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit }) {
   if (!origin || !allowed.has(origin)) {
     return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
   }
@@ -155,6 +176,12 @@ async function handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl,
   const explicitToken = typeof payload?.token === 'string' ? payload.token.trim() : '';
   if (!isValidDatabaseKey(area) || !isValidDatabaseKey(driverKey) || !action) {
     return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+  }
+  if (enforceRateLimit) {
+    const rl = checkRateLimit(`topic:${clientIpFrom(request)}:${driverKey}`, 15, RATE_LIMIT_WINDOW_MS, nowMs());
+    if (rl.limited) {
+      return jsonResponse({ error: 'RATE_LIMITED', retryAfterSeconds: rl.retryAfterSeconds }, 429, origin, allowed, { 'Retry-After': String(rl.retryAfterSeconds) });
+    }
   }
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     return jsonResponse({ error: 'PUSH_NOT_CONFIGURED' }, 503, origin, allowed);
@@ -242,9 +269,15 @@ async function handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl,
   return jsonResponse({ status: 'failed', code: subResult.code }, 200, origin, allowed);
 }
 
-async function handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache }) {
+async function handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit }) {
   if (!origin || !allowed.has(origin)) {
     return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
+  }
+  if (enforceRateLimit) {
+    const rl = checkRateLimit(`cust:${clientIpFrom(request)}`, 30, RATE_LIMIT_WINDOW_MS, nowMs());
+    if (rl.limited) {
+      return jsonResponse({ error: 'RATE_LIMITED', retryAfterSeconds: rl.retryAfterSeconds }, 429, origin, allowed, { 'Retry-After': String(rl.retryAfterSeconds) });
+    }
   }
   const payload = await readJsonPayload(request);
   const orderId = isValidOrderId(payload?.orderId) ? payload.orderId : null;
@@ -341,7 +374,7 @@ async function handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, 
   }, 200, origin, allowed);
 }
 
-export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = Date.now, useTokenCache = true } = {}) {
+export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = Date.now, useTokenCache = true, enforceRateLimit = useTokenCache } = {}) {
   const url = new URL(request.url);
   const origin = request.headers.get('Origin') || '';
   const allowed = allowedOrigins(env);
@@ -360,11 +393,11 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
   }
 
   if (request.method === 'POST' && url.pathname === '/api/notify-customer') {
-    return handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache });
+    return handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit });
   }
 
   if (request.method === 'POST' && url.pathname === '/api/sync-driver-topic') {
-    return handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache });
+    return handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit });
   }
 
   if (request.method !== 'POST' || url.pathname !== '/api/notify-drivers') {
@@ -373,6 +406,13 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
 
   if (!origin || !allowed.has(origin)) {
     return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
+  }
+
+  if (enforceRateLimit) {
+    const rl = checkRateLimit(`drv:${clientIpFrom(request)}`, 30, RATE_LIMIT_WINDOW_MS, nowMs());
+    if (rl.limited) {
+      return jsonResponse({ error: 'RATE_LIMITED', retryAfterSeconds: rl.retryAfterSeconds }, 429, origin, allowed, { 'Retry-After': String(rl.retryAfterSeconds) });
+    }
   }
 
   const bodyPayload = await readJsonPayload(request);
@@ -601,6 +641,7 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
 
 export function resetRecentOrdersForTest() {
   recentlyNotified.clear();
+  rateLimitBuckets.clear();
   cachedBlacklist = null;
 }
 

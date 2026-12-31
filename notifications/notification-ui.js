@@ -90,7 +90,7 @@
             const count = counts[cat.id] || 0;
             const active = activeCategory === cat.id;
             return `
-                <button type="button" class="notif-cat-tab ${active ? 'active' : ''}" data-cat="${cat.id}" onclick="TeerNotifications.ui.setCategory('${cat.id}')">
+                <button type="button" class="notif-cat-tab ${active ? 'active' : ''}" data-cat="${escapeHtml(cat.id)}" onclick="TeerNotifications.ui.setCategoryFromEl(this)">
                     <i class="fas ${cat.icon}"></i>
                     <span>${cat.label}</span>
                     ${count > 0 ? `<span class="notif-cat-count">${count}</span>` : ''}
@@ -116,9 +116,9 @@
         const actionText = item.orderId ? 'عرض الطلب' : item.category === 'admin' ? 'تمت القراءة' : '';
 
         return `
-            <article class="notif-card ${item.read ? 'read' : 'unread'}" style="--nc:${escapeHtml(item.color)}" onclick="TeerNotifications.ui.openItem('${safeId}')">
+            <article class="notif-card ${item.read ? 'read' : 'unread'}" style="--nc:${escapeHtml(item.color)}" data-notif-id="${safeId}" onclick="TeerNotifications.ui.openItemFromEl(this)">
                 <div class="notif-card-thumb">
-                    <img src="${escapeHtml(item.image)}" alt="TEER" loading="lazy" onerror="this.src='./icon-192.png'">
+                    <img src="${escapeHtml(item.image)}" alt="TEER" loading="lazy" referrerpolicy="no-referrer" onerror="this.src='./icon-192.png'">
                     <span class="notif-card-type-icon" style="background:${escapeHtml(item.color)}"><i class="fas ${escapeHtml(item.faIcon)}"></i></span>
                 </div>
                 <div class="notif-card-content">
@@ -204,6 +204,13 @@
         renderCenter();
     }
 
+    function setCategoryFromEl(el) {
+        const cat = el?.dataset?.cat;
+        if (cat && ['all', 'orders', 'admin', 'system'].includes(cat)) {
+            setCategory(cat);
+        }
+    }
+
     function markAllRead() {
         store().markAllRead(activeCategory);
         renderCenter();
@@ -240,6 +247,10 @@
         navigateToNotification(target);
     }
 
+    function openItemFromEl(el) {
+        if (el?.dataset?.notifId) openItem(el.dataset.notifId);
+    }
+
     function showPopup(rawNotif) {
         const popup = byId('notifPopup');
         if (!popup) return;
@@ -253,7 +264,7 @@
         popup.innerHTML = `
             <div class="notif-popup-card" role="status" aria-live="polite">
                 <div class="notif-popup-banner" onclick="TeerNotifications.ui.clickPopup()">
-                    <img src="${escapeHtml(notif.image)}" alt="TEER" onerror="this.src='./icon-192.png'">
+                    <img src="${escapeHtml(notif.image)}" alt="TEER" referrerpolicy="no-referrer" onerror="this.src='./icon-192.png'">
                     <div class="notif-popup-banner-shade"></div>
                     <span class="notif-popup-chip" style="background:${escapeHtml(notif.color)}">
                         <i class="fas ${escapeHtml(notif.faIcon)}"></i> ${escapeHtml(notif.badgeLabel)}
@@ -347,10 +358,12 @@
         openCenter,
         closeCenter,
         setCategory,
+        setCategoryFromEl,
         renderCenter,
         markAllRead,
         clearRead,
         openItem,
+        openItemFromEl,
         showPopup,
         clickPopup,
         dismissPopup,

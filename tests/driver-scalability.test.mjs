@@ -200,3 +200,99 @@ test('Driver-TEER uses indexed order queries, detaches duplicates, lazy-loads Rx
   await ctx.openPrescriptionImage('ord-rx-detached');
   assert.equal(fakeDom.get('imageViewerImg').src, 'data:image/webp;base64,DETACHED123');
 });
+
+test('Driver-TEER notification-ui uses safe data attributes and app.js enforces credential stripping, revocation, and icon sanitization', () => {
+  const notifUiSrc = fs.readFileSync(new URL('../notifications/notification-ui.js', import.meta.url), 'utf8');
+  assert.equal(notifUiSrc.includes("openItem('${safeId}')"), false, 'Must not interpolate notification IDs into inline onclick');
+  assert.ok(notifUiSrc.includes('openItemFromEl(this)'), 'Must use data-notif-id + openItemFromEl');
+  assert.ok(notifUiSrc.includes('setCategoryFromEl(this)'), 'Must use data-cat + setCategoryFromEl');
+  assert.ok(notifUiSrc.includes('referrerpolicy="no-referrer"'));
+
+  const fakeDom = createFakeDom();
+  const fakeFb = createFakeFirebase();
+  const stored = {
+    driver_data: JSON.stringify({
+      key: 'drv2',
+      name: 'سائق',
+      phone: '01099998888',
+      area: 'برج النور',
+      role: 'مندوب عام',
+      code: 'SECRET1234',
+    }),
+  };
+  const ctx = {
+    console,
+    scrollTo() {},
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout() {},
+    navigator: {},
+    localStorage: {
+      getItem: (k) => stored[k] || null,
+      setItem: (k, v) => { stored[k] = v; },
+      removeItem: (k) => { delete stored[k]; },
+    },
+    location: { reload() {}, hash: '', search: '' },
+    document: fakeDom.document,
+    db: fakeFb.db,
+    db2: fakeFb.db,
+  };
+  ctx.window = ctx;
+  ctx.TeerNotifications = {
+    ui: { init() {}, updateBellBadge() {}, renderCenter() {}, openCenter() {} },
+    store: { load() {}, has: () => false },
+    push: {
+      isNative: () => false,
+      readOrderIdFromLocation: () => '',
+      initializeMessaging: async () => null,
+      registerServiceWorker: async () => null,
+      ingest() {},
+    },
+    config: {
+      escapeHtml: (v) => String(v ?? ''),
+      getDriverType: () => 'delegate',
+      getOrderFilterType: (o) => o?.orderType || 'market',
+      orderBelongsToDriver: () => true,
+      getCategoryMeta: () => ({ title: 'طلب جديد' }),
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), ctx);
+
+  // persistSafeDriverData strips code
+  ctx.persistSafeDriverData({ key: 'drv2', phone: '01099998888', code: 'MYPIN' });
+  assert.equal(JSON.parse(stored.driver_data).code, undefined);
+
+  // showConfirm rejects injected icon HTML
+  ctx.showConfirm('fa-check" onclick="alert(1)', 't', 'm', () => {});
+  assert.equal(fakeDom.get('confirmIcon').innerHTML, '<i class="fas fa-question-circle"></i>');
+
+  // Suspended driver is immediately forced out
+  const profileListener = fakeFb.listeners.find((l) => l.path === 'providers/برج النور/drv2');
+  assert.ok(profileListener, 'Expected active driver profile listener');
+  profileListener.cb({ val: () => ({ name: 'سائق', isSuspended: true }) });
+  assert.equal(stored.driver_data, undefined, 'Suspended driver session must be cleared');
+  assert.equal(fakeDom.get('loginSection').style.display, 'flex');
+
+  // Blacklisted driver is immediately forced out on fresh session
+  const fakeDom2 = createFakeDom();
+  const fakeFb2 = createFakeFirebase();
+  const stored2 = {
+    driver_data: JSON.stringify({ key: 'drv2', phone: '01099998888', area: 'برج النور', role: 'مندوب عام' }),
+  };
+  const ctx2 = {
+    ...ctx,
+    localStorage: {
+      getItem: (k) => stored2[k] || null,
+      setItem: (k, v) => { stored2[k] = v; },
+      removeItem: (k) => { delete stored2[k]; },
+    },
+    document: fakeDom2.document,
+    db: fakeFb2.db,
+    db2: fakeFb2.db,
+  };
+  ctx2.window = ctx2;
+  vm.runInNewContext(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), ctx2);
+  const blacklistListener = fakeFb2.listeners.find((l) => l.path === 'blacklist/01099998888');
+  assert.ok(blacklistListener, 'Expected blacklist listener');
+  blacklistListener.cb({ exists: () => true, val: () => true });
+  assert.equal(stored2.driver_data, undefined, 'Blacklisted driver session must be cleared');
+});

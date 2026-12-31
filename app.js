@@ -94,6 +94,30 @@ function openImageViewerFromEl(el){
 function openPrescriptionFromEl(el){
     if(el?.dataset?.orderId) void openPrescriptionImage(el.dataset.orderId);
 }
+function sanitizeFaIcon(icon){
+    const value = String(icon || '').trim();
+    return /^fa-[a-z0-9-]+$/i.test(value) ? value : 'fa-question-circle';
+}
+function persistSafeDriverData(data){
+    if(!data || typeof data !== 'object') return;
+    const { code: _omitCode, ...safe } = data;
+    localStorage.setItem('driver_data', JSON.stringify(safe));
+}
+function forceDriverLogout(message){
+    detachAllDriverListeners();
+    driverData = null;
+    window.driverData = null;
+    availableOrdersCache = {};
+    myOrdersCache = {};
+    allOrdersCache = {};
+    rxImageCache = {};
+    localStorage.removeItem('driver_data');
+    const app = $id('appSection');
+    const login = $id('loginSection');
+    if(app) app.style.display = 'none';
+    if(login) login.style.display = 'flex';
+    if(message) showToast(message, 'error');
+}
 function pickAreaFromEl(el){ if(el?.dataset?.area !== undefined) pickArea(el.dataset.area); }
 function showToast(msg, type='info'){
     const t = $id('toast'); if(!t) return;
@@ -252,7 +276,7 @@ function driverLogin(){
         return queryDriverCredentials(selectedArea, phone, code).then(found=>{
             if(found){
                 driverData = found;
-                localStorage.setItem('driver_data', JSON.stringify(driverData));
+                persistSafeDriverData(driverData);
                 startApp();
             } else {
                 showToast('رقم الموبايل أو الكود غلط','error');
@@ -262,7 +286,7 @@ function driverLogin(){
         queryDriverCredentials(selectedArea, phone, code).then(found=>{
             if(found){
                 driverData = found;
-                localStorage.setItem('driver_data', JSON.stringify(driverData));
+                persistSafeDriverData(driverData);
                 startApp();
             } else {
                 showToast('رقم الموبايل أو الكود غلط','error');
@@ -319,7 +343,7 @@ function startApp(){
         if(!driverData || !token) return;
         driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt || Date.now() };
         window.driverData = driverData;
-        localStorage.setItem('driver_data', JSON.stringify(driverData));
+        persistSafeDriverData(driverData);
     };
     if(window.TeerNotifications){
         TeerNotifications.ui.init();
@@ -330,6 +354,7 @@ function startApp(){
     renderFilterTabs();
     listenToOrders();
     listenToDriverUpdates();
+    listenToDriverBlacklist();
     listenToAdminMessages();
     listenToDriverNotifications();
     initializeFirebaseMessaging()
@@ -386,18 +411,33 @@ async function updateDriverFcmToken(messaging){
     const { token, updatedAt } = await TeerNotifications.push.updateDriverToken(driverData, db, messaging);
     driverData = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
     window.driverData = driverData;
-    localStorage.setItem('driver_data', JSON.stringify(driverData));
+    persistSafeDriverData(driverData);
 }
 
 function listenToDriverUpdates(){
     if(!driverData || !driverData.area || !driverData.key) return;
     registerListener(db.ref(`providers/${driverData.area}/${driverData.key}`), 'value', snap=>{
         const fresh = snap.val();
-        if(!fresh) return;
+        if(!fresh || fresh.active === false || fresh.isSuspended === true || fresh.blocked === true){
+            forceDriverLogout('تم تعليق أو إيقاف حسابك من الإدارة');
+            return;
+        }
         driverData = { ...driverData, ...fresh, key: driverData.key, area: driverData.area };
+        delete driverData.code;
         window.driverData = driverData;
-        localStorage.setItem('driver_data', JSON.stringify(driverData));
+        persistSafeDriverData(driverData);
         updateWallet();
+    });
+}
+
+function listenToDriverBlacklist(){
+    if(!driverData || !driverData.phone) return;
+    const clean = String(driverData.phone).replace(/\D/g,'');
+    if(!clean) return;
+    registerListener(db.ref('blacklist/' + clean), 'value', snap=>{
+        if(snap.exists()){
+            forceDriverLogout('🚫 تم حظر هذا الحساب من الإدارة');
+        }
     });
 }
 
@@ -1415,7 +1455,7 @@ function pickArea(area){
 let confirmCb = null;
 function showConfirm(icon, title, msg, cb){
     const i = $id('confirmIcon');
-    if(i) i.innerHTML = `<i class="fas ${icon}"></i>`;
+    if(i) i.innerHTML = `<i class="fas ${sanitizeFaIcon(icon)}"></i>`;
     $id('confirmTitle').innerText = title;
     $id('confirmMsg').innerText = msg;
     confirmCb = cb;
@@ -1485,7 +1525,7 @@ if ('serviceWorker' in navigator && window.TeerNotifications?.push) {
 function openWhatsappSupport(){
     const num = supportWhatsapp.replace(/\D/g,'');
     const finalNum = num.startsWith('0') ? '2'+num : num;
-    window.open('https://wa.me/'+finalNum+'?text='+encodeURIComponent('السلام عليكم، محتاج مساعدة في تطبيق سائق TEER 🙏'), '_blank');
+    window.open('https://wa.me/'+finalNum+'?text='+encodeURIComponent('السلام عليكم، محتاج مساعدة في تطبيق سائق TEER 🙏'), '_blank', 'noopener,noreferrer');
 }
 function logout(){
     showConfirm('fa-sign-out-alt','تسجيل الخروج','هل أنت متأكد إنك عايز تخرج من حسابك؟',()=>{

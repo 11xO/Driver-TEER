@@ -10,6 +10,9 @@ function safeNotificationURL(value) {
     try {
         const target = new URL(typeof value === 'string' && value.trim() ? value : appScope, appScope);
         if (target.origin === self.location.origin) return target.href;
+        if (target.hash && /^#[a-z0-9_?=&%-]{1,120}$/i.test(target.hash)) {
+            return new URL(target.hash, appScope).href;
+        }
     } catch {
         // Fall back to the driver app scope.
     }

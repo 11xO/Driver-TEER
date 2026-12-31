@@ -603,3 +603,35 @@ test('Worker returns partial continuation when unsubscribed drivers exceed subre
   assert.equal(orderPatched, true);
   assert.equal(fcmCalls.length, 45);
 });
+
+test('Worker enforces rate limiting (429), security headers, and Firebase Hosting CORS origins', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const env = {};
+
+  const preflight = await handleRequest(new Request('https://worker.test/api/notify-drivers', {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://family-4ff2a.web.app' },
+  }), env, { useTokenCache: false, enforceRateLimit: true });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), 'https://family-4ff2a.web.app');
+  assert.equal(preflight.headers.get('X-Frame-Options'), 'DENY');
+  assert.equal(preflight.headers.get('Referrer-Policy'), 'no-referrer');
+
+  const evilPreflight = await handleRequest(new Request('https://worker.test/api/notify-drivers', {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://evil.example' },
+  }), env, { useTokenCache: false, enforceRateLimit: true });
+  assert.equal(evilPreflight.status, 403);
+
+  let lastStatus = 0;
+  for (let i = 0; i < 16; i += 1) {
+    const res = await handleRequest(new Request('https://worker.test/api/sync-driver-topic', {
+      method: 'POST',
+      headers: { Origin: 'https://teer-driver-4ff2a.web.app', 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4' },
+      body: JSON.stringify({ area: 'برج النور', driverKey: 'drv1', action: 'subscribe' }),
+    }), env, { useTokenCache: false, enforceRateLimit: true });
+    lastStatus = res.status;
+  }
+  assert.equal(lastStatus, 429, 'Expected 429 RATE_LIMITED after 15 requests per minute');
+});

@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "family-4ff2a"
+  },
+  "targets": {
+    "family-4ff2a": {
+      "hosting": {
+        "driver": [
+          "teer-driver-4ff2a"
+        ]
+      }
+    }
+  }
+}

@@ -265,6 +265,7 @@
             fcmTokenUpdatedAt: updatedAt
         });
         const updated = { ...driverData, fcmToken: token, fcmTokenUpdatedAt: updatedAt };
+        delete updated.code;
         global.driverData = updated;
         localStorage.setItem('driver_data', JSON.stringify(updated));
         if (typeof global.onDriverFcmTokenUpdated === 'function') {
