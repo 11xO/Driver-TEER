@@ -1,6 +1,17 @@
 name = "teer-driver-push"
 main = "index.js"
-compatibility_date = "2025-04-01"
+compatibility_date = "2026-12-30"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
 
 [vars]
 ALLOWED_ORIGINS = "https://11xo.github.io,https://localhost"

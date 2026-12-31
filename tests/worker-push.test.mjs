@@ -168,7 +168,7 @@ test('buildFcmV1Message includes TEER image, badge, category metadata, and actio
   assert.equal(payload.message.webpush.notification.requireInteraction, true);
   assert.equal(payload.message.webpush.notification.renotify, true);
   assert.equal(payload.message.webpush.notification.actions.length, 2);
-  assert.equal(payload.message.webpush.fcm_options.link, 'https://11xo.github.io/Driver-TEER/');
+  assert.equal(payload.message.webpush.fcm_options.link, 'https://11xo.github.io/Driver-TEER/#orders?orderId=order-123');
   assert.equal(payload.message.android.priority, 'high');
   assert.equal(payload.message.android.notification.image, 'https://11xo.github.io/Driver-TEER/notification-image.png');
 });

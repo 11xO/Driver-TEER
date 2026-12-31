@@ -164,7 +164,7 @@ export function buildFcmV1Message({ token, orderId, notification, driverUrls }) 
           ],
         },
         fcm_options: {
-          link: driverUrls.link,
+          link: targetUrl,
         },
       },
       android: {

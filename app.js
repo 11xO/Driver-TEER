@@ -39,6 +39,53 @@ function toggleTheme(){
 applyTheme(localStorage.getItem('teer_theme') || 'dark');
 
 function $id(id){ return document.getElementById(id); }
+function escapeHtml(value){
+    if(window.TeerNotifications?.config?.escapeHtml) return window.TeerNotifications.config.escapeHtml(value);
+    return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+}
+function formatSafeRichText(value){
+    const raw = String(value ?? '').replace(/<br\s*\/?>/gi, '\n');
+    const escaped = raw
+        .replace(/&(?!amp;|lt;|gt;|quot;|#39;|#x27;)/gi, '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    return escaped.replaceAll('\n', '<br>');
+}
+function sanitizeTel(phone){
+    const raw = String(phone ?? '').trim();
+    const digits = raw.replace(/\D/g, '');
+    return raw.startsWith('+') ? `+${digits}` : digits;
+}
+function safeImageSrc(src){
+    if(typeof src !== 'string') return '';
+    const trimmed = src.trim();
+    if(!trimmed) return '';
+    if(/^(https?:\/\/|\.\/|\/)/i.test(trimmed)) return trimmed;
+    if(/^data:image\/(?:webp|png|jpeg|jpg|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+    return '';
+}
+function isAssignedToCurrentDriver(o){
+    if(!driverData || !o) return false;
+    return (o.driverKey === driverData.key) || Boolean(driverData.phone && o.driverPhone === driverData.phone);
+}
+function openOrderActionsFromEl(el){ if(el?.dataset?.orderId) openOrderActions(el.dataset.orderId); }
+function openContentSheetFromEl(el){ if(el?.dataset?.orderId) openContentSheet(el.dataset.orderId); }
+function acceptOrderFromEl(el){ if(el?.dataset?.orderId) acceptOrder(el.dataset.orderId); }
+function finishOrderFromEl(el){ if(el?.dataset?.orderId) finishOrder(el.dataset.orderId); }
+function finishOrderFromActionEl(el){ if(el?.dataset?.orderId) finishOrderFromAction(el.dataset.orderId); }
+function openImageViewerFromEl(el){
+    if(!el) return;
+    const src = safeImageSrc(el.dataset.src || '');
+    if(src) openImageViewer(src, el.dataset.label || '');
+}
+function pickAreaFromEl(el){ if(el?.dataset?.area !== undefined) pickArea(el.dataset.area); }
 function showToast(msg, type='info'){
     const t = $id('toast'); if(!t) return;
     $id('toastMessage').innerText = msg;
@@ -462,9 +509,9 @@ function getOrdersByStatus(status){
         if(orderArea && orderArea !== area) return;
         if(!orderBelongsToDriver(o)) return;
         if(status === 'new' && o.status !== 'ready_for_driver') return;
-        if(status === 'active' && o.status !== 'active') return;
+        if(status === 'active' && (o.status !== 'active' || !isAssignedToCurrentDriver(o))) return;
         if(status === 'history'){
-            if(o.driverKey !== driverData.key) return;
+            if(!isAssignedToCurrentDriver(o)) return;
             if(o.status !== 'completed' && o.status !== 'archived') return;
         }
         if(currentFilter !== 'all'){
@@ -517,14 +564,16 @@ function updateOrderActionScreen(orderId){
     if(!o) return;
     updatePharmacyBox(orderId, o);
     const buttons = $id('orderActionButtons');
-    if(buttons && o.status === 'active' && o.driverKey === driverData.key){
+    if(buttons && o.status === 'active' && isAssignedToCurrentDriver(o)){
         const phone = o.customerPhone || o.phone || '';
+        const safeTel = sanitizeTel(phone);
+        const safeOrderId = escapeHtml(orderId);
         const isPharma = getOrderFilterType(o) === 'pharma';
         const hasPrice = o.pharmacyPrice && Number(o.pharmacyPrice) > 0;
         const canFinish = !isPharma || hasPrice;
-        let buttonsHtml = `<a href="tel:${phone}" class="btn-action btn-call"><i class="fas fa-phone"></i> اتصال بالعميل</a>`;
+        let buttonsHtml = safeTel ? `<a href="tel:${escapeHtml(safeTel)}" class="btn-action btn-call"><i class="fas fa-phone"></i> اتصال بالعميل</a>` : '';
         if(canFinish){
-            buttonsHtml += `<button class="btn-action btn-finish" onclick="finishOrderFromAction('${orderId}')"><i class="fas fa-check-double"></i> إنهاء الطلب</button>`;
+            buttonsHtml += `<button class="btn-action btn-finish" data-order-id="${safeOrderId}" onclick="finishOrderFromActionEl(this)"><i class="fas fa-check-double"></i> إنهاء الطلب</button>`;
         } else {
             buttonsHtml += `<button class="btn-action" style="background:rgba(245,158,11,.2);color:#fbbf24;border:1.5px solid rgba(245,158,11,.5);cursor:not-allowed" disabled><i class="fas fa-hourglass-half"></i> في انتظار سعر الصيدلية</button>`;
         }
@@ -563,10 +612,20 @@ async function openOrderActions(orderId){
     const address = o.to || o.toAddr || '-';
     const pharmacyPrice = Number(o.pharmacyPrice) || 0;
 
+    const safeOrderId = escapeHtml(orderId);
+    const safeType = escapeHtml(type);
+    const safeColor = escapeHtml(color);
+    const safeIcon = escapeHtml(icon);
+    const safePhone = escapeHtml(phone);
+    const safeTel = sanitizeTel(phone);
+    const safeCustName = escapeHtml(custName);
+    const safeTimeStr = escapeHtml(timeStr);
+    const safeAddress = escapeHtml(address);
+
     $id('orderActionTitle').innerText = type;
-    $id('orderActionSub').innerHTML = `<i class="far fa-clock"></i> ${timeStr} • ${custName}`;
+    $id('orderActionSub').innerHTML = `<i class="far fa-clock"></i> ${safeTimeStr} • ${safeCustName}`;
     const callBtn = $id('orderActionCallBtn');
-    if(phone) callBtn.href = 'tel:' + phone;
+    if(safeTel) callBtn.href = 'tel:' + safeTel;
 
     let statusBadge = '';
     if(o.status === 'active') statusBadge = `<span class="status-badge status-active"><i class="fas fa-motorcycle"></i> جاري التنفيذ</span>`;
@@ -578,7 +637,7 @@ async function openOrderActions(orderId){
         const c = profile.customer;
         const totalOrders = Number(c.totalOrders) || 0;
         const totalSpent = Number(c.totalSpent) || 0;
-        const points = profile.points || 0;
+        const points = Number(profile.points) || 0;
         let badge = '';
         if(totalOrders >= 20) badge = '<span class="cic-badge cic-badge-vip">⭐ VIP</span>';
         else if(totalOrders >= 5) badge = '<span class="cic-badge cic-badge-frequent">🔥 عميل دائم</span>';
@@ -586,9 +645,9 @@ async function openOrderActions(orderId){
         customerInfoHtml = `
             <div class="customer-info-card">
                 <div class="cic-title"><i class="fas fa-user-check"></i> بيانات العميل ${badge}</div>
-                <div class="cic-row"><span>📛 الاسم:</span><b>${c.name || custName}</b></div>
-                <div class="cic-row"><span>📍 المنطقة:</span><b>${c.area || '-'}</b></div>
-                ${c.address ? `<div class="cic-row"><span>🏠 العنوان:</span><b>${c.address}</b></div>` : ''}
+                <div class="cic-row"><span>📛 الاسم:</span><b>${escapeHtml(c.name || custName)}</b></div>
+                <div class="cic-row"><span>📍 المنطقة:</span><b>${escapeHtml(c.area || '-')}</b></div>
+                ${c.address ? `<div class="cic-row"><span>🏠 العنوان:</span><b>${escapeHtml(c.address)}</b></div>` : ''}
                 <div class="cic-row"><span>📦 إجمالي طلباته:</span><b>${totalOrders}</b></div>
                 ${totalSpent > 0 ? `<div class="cic-row"><span>💰 إجمالي مشترياته:</span><b>${totalSpent} ج</b></div>` : ''}
                 <div class="cic-row"><span>⭐ نقاطه:</span><b>${points}</b></div>
@@ -599,10 +658,10 @@ async function openOrderActions(orderId){
     let bodyHtml = `
         <div style="background:rgba(30,41,59,.7);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:12px;margin-bottom:10px">
             <div style="display:flex;align-items:center;gap:12px">
-                <div style="width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff;background:${color}"><i class="fas ${icon}"></i></div>
+                <div style="width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff;background:${safeColor}"><i class="fas ${safeIcon}"></i></div>
                 <div style="flex:1">
-                    <div style="font-size:15px;font-weight:900;color:#fff;margin-bottom:3px">${type}</div>
-                    <div style="font-size:11.5px;color:var(--text-muted)"><i class="far fa-clock"></i> ${timeStr}</div>
+                    <div style="font-size:15px;font-weight:900;color:#fff;margin-bottom:3px">${safeType}</div>
+                    <div style="font-size:11.5px;color:var(--text-muted)"><i class="far fa-clock"></i> ${safeTimeStr}</div>
                     ${statusBadge}
                 </div>
             </div>
@@ -612,16 +671,16 @@ async function openOrderActions(orderId){
             <div style="font-size:12.5px;font-weight:900;color:#a78bfa;margin-bottom:10px"><i class="fas fa-user"></i> معلومات العميل</div>
             <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06)">
                 <div style="width:34px;height:34px;border-radius:10px;background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.3);display:flex;align-items:center;justify-content:center;font-size:13px;color:#c4b5fd"><i class="fas fa-user"></i></div>
-                <div style="flex:1"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:3px">العميل</div><div style="font-size:13px;font-weight:900;color:#fff">${custName}</div></div>
+                <div style="flex:1"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:3px">العميل</div><div style="font-size:13px;font-weight:900;color:#fff">${safeCustName}</div></div>
             </div>
             <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06)">
                 <div style="width:34px;height:34px;border-radius:10px;background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.3);display:flex;align-items:center;justify-content:center;font-size:13px;color:#c4b5fd"><i class="fas fa-phone"></i></div>
-                <div style="flex:1"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:3px">رقم الموبايل</div><div style="font-size:14px;font-weight:900;color:#22d3ee;direction:ltr;font-family:monospace">${phone || '-'}</div></div>
-                ${phone ? `<a href="tel:${phone}" style="width:34px;height:34px;border-radius:10px;background:rgba(37,211,102,.15);border:1px solid rgba(37,211,102,.4);display:flex;align-items:center;justify-content:center;color:#25D366;font-size:13px;text-decoration:none"><i class="fas fa-phone"></i></a>` : ''}
+                <div style="flex:1"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:3px">رقم الموبايل</div><div style="font-size:14px;font-weight:900;color:#22d3ee;direction:ltr;font-family:monospace">${safePhone || '-'}</div></div>
+                ${safeTel ? `<a href="tel:${escapeHtml(safeTel)}" style="width:34px;height:34px;border-radius:10px;background:rgba(37,211,102,.15);border:1px solid rgba(37,211,102,.4);display:flex;align-items:center;justify-content:center;color:#25D366;font-size:13px;text-decoration:none"><i class="fas fa-phone"></i></a>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:10px;padding:10px 0">
                 <div style="width:34px;height:34px;border-radius:10px;background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.3);display:flex;align-items:center;justify-content:center;font-size:13px;color:#c4b5fd"><i class="fas fa-map-marker-alt"></i></div>
-                <div style="flex:1"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:3px">العنوان</div><div style="font-size:13px;font-weight:900;color:#fff">${address}</div></div>
+                <div style="flex:1"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:3px">العنوان</div><div style="font-size:13px;font-weight:900;color:#fff">${safeAddress}</div></div>
             </div>
         </div>
         <div style="background:linear-gradient(135deg,rgba(16,185,129,.18),rgba(6,182,212,.12));border:1.5px solid rgba(16,185,129,.4);border-radius:14px;padding:16px 14px;text-align:center;margin-bottom:10px">
@@ -638,20 +697,20 @@ async function openOrderActions(orderId){
     if(filterType === 'market'){ contentBtnText = `إظهار المنتجات (${o.items?o.items.length:0})`; contentBtnIcon = 'fa-shopping-basket'; }
     else if(filterType === 'pharma'){ contentBtnText = 'إظهار الروشتة'; contentBtnIcon = 'fa-file-prescription'; }
     else { contentBtnText = 'إظهار تفاصيل الطلب'; contentBtnIcon = 'fa-list'; }
-    bodyHtml += `<button class="btn-action" style="background:linear-gradient(135deg,#f59e0b,#d97706);box-shadow:0 12px 25px rgba(245,158,11,.4)" onclick="openContentSheet('${orderId}')"><i class="fas ${contentBtnIcon}"></i> ${contentBtnText}</button>`;
+    bodyHtml += `<button class="btn-action" style="background:linear-gradient(135deg,#f59e0b,#d97706);box-shadow:0 12px 25px rgba(245,158,11,.4)" data-order-id="${safeOrderId}" onclick="openContentSheetFromEl(this)"><i class="fas ${contentBtnIcon}"></i> ${contentBtnText}</button>`;
 
     $id('orderActionBody').innerHTML = bodyHtml;
     updatePharmacyBox(orderId, o);
 
     const buttons = $id('orderActionButtons');
     let buttonsHtml = '';
-    if(o.status === 'active' && o.driverKey === driverData.key){
+    if(o.status === 'active' && isAssignedToCurrentDriver(o)){
         const isPharma = filterType === 'pharma';
         const hasPrice = pharmacyPrice > 0;
         const canFinish = !isPharma || hasPrice;
-        buttonsHtml = `<a href="tel:${phone}" class="btn-action btn-call"><i class="fas fa-phone"></i> اتصال بالعميل</a>`;
+        buttonsHtml = safeTel ? `<a href="tel:${escapeHtml(safeTel)}" class="btn-action btn-call"><i class="fas fa-phone"></i> اتصال بالعميل</a>` : '';
         if(canFinish){
-            buttonsHtml += `<button class="btn-action btn-finish" onclick="finishOrderFromAction('${orderId}')"><i class="fas fa-check-double"></i> إنهاء الطلب</button>`;
+            buttonsHtml += `<button class="btn-action btn-finish" data-order-id="${safeOrderId}" onclick="finishOrderFromActionEl(this)"><i class="fas fa-check-double"></i> إنهاء الطلب</button>`;
         } else {
             buttonsHtml += `<button class="btn-action" style="background:rgba(245,158,11,.2);color:#fbbf24;border:1.5px solid rgba(245,158,11,.5);cursor:not-allowed" disabled><i class="fas fa-hourglass-half"></i> في انتظار سعر الصيدلية</button>`;
         }
@@ -677,9 +736,12 @@ function openContentSheet(orderId){
     const o = allOrdersCache[orderId]; if(!o) return;
     const filterType = getOrderFilterType(o);
     if(filterType === 'pharma' && o.hasRx && o.rxImage){
-        closeContentSheet();
-        setTimeout(()=>{ openImageViewer(o.rxImage, 'روشتة الصيدلية'); }, 200);
-        return;
+        const safeRx = safeImageSrc(o.rxImage);
+        if(safeRx){
+            closeContentSheet();
+            setTimeout(()=>{ openImageViewer(safeRx, 'روشتة الصيدلية'); }, 200);
+            return;
+        }
     }
     const sheetIcon = $id('contentSheetIcon');
     const sheetTitle = $id('contentSheetTitle');
@@ -695,13 +757,17 @@ function openContentSheet(orderId){
         if(o.items && o.items.length > 0){
             bodyHtml = '<div style="display:flex;flex-direction:column;gap:8px">';
             o.items.forEach(item=>{
-                const itemImg = item.image ? `<img src="${item.image}" alt="${item.name}" onclick="openImageViewer('${item.image}','${item.name.replace(/'/g,"\\'")}')" style="width:100%;height:100%;object-fit:cover">` : `<i class="fas fa-image" style="font-size:20px;color:rgba(139,92,246,.4)"></i>`;
-                const itemTotal = (Number(item.price)*item.qty).toFixed(0);
+                const safeImg = safeImageSrc(item?.image || '');
+                const safeItemName = escapeHtml(item?.name || '');
+                const itemQty = Number(item?.qty) || 0;
+                const itemPrice = Number(item?.price) || 0;
+                const itemImg = safeImg ? `<img src="${escapeHtml(safeImg)}" alt="${safeItemName}" data-src="${escapeHtml(safeImg)}" data-label="${safeItemName}" onclick="openImageViewerFromEl(this)" style="width:100%;height:100%;object-fit:cover">` : `<i class="fas fa-image" style="font-size:20px;color:rgba(139,92,246,.4)"></i>`;
+                const itemTotal = (itemPrice * itemQty).toFixed(0);
                 bodyHtml += `<div style="background:rgba(10,15,28,.6);border:1px solid rgba(255,255,255,.08);border-radius:11px;padding:9px;display:flex;align-items:center;gap:10px">
                     <div style="width:52px;height:52px;border-radius:10px;overflow:hidden;flex-shrink:0;background:rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;border:1px solid rgba(139,92,246,.25)">${itemImg}</div>
                     <div style="flex:1;min-width:0">
-                        <div style="font-size:12.5px;font-weight:900;color:#fff;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${item.name}</div>
-                        <div style="font-size:10.5px;color:var(--text-muted)">الكمية: <b style="color:#22d3ee">${item.qty}</b> • السعر: <b style="color:#22d3ee">${item.price} ج</b></div>
+                        <div style="font-size:12.5px;font-weight:900;color:#fff;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${safeItemName}</div>
+                        <div style="font-size:10.5px;color:var(--text-muted)">الكمية: <b style="color:#22d3ee">${itemQty}</b> • السعر: <b style="color:#22d3ee">${itemPrice} ج</b></div>
                     </div>
                     <div style="font-size:13.5px;font-weight:900;color:var(--success);flex-shrink:0">${itemTotal} ج</div>
                 </div>`;
@@ -715,10 +781,10 @@ function openContentSheet(orderId){
         sheetIcon.innerHTML = '<i class="fas fa-list"></i>';
         sheetTitle.innerText = 'تفاصيل الطلب';
         sheetSub.innerText = 'كل التفاصيل';
-        if(o.details) bodyHtml = `<div style="font-size:13px;color:#e2e8f0;line-height:1.7;font-weight:600;white-space:pre-wrap">${o.details}</div>`;
+        if(o.details) bodyHtml = `<div style="font-size:13px;color:#e2e8f0;line-height:1.7;font-weight:600;white-space:pre-wrap">${formatSafeRichText(o.details)}</div>`;
         else bodyHtml = '<div class="empty-state"><i class="fas fa-list"></i><p>لا توجد تفاصيل</p></div>';
         if(o.notes){
-            bodyHtml += `<div style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(255,255,255,.1)"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:6px">📝 ملاحظات العميل</div><div style="font-size:12.5px;color:#e2e8f0;line-height:1.7">${o.notes}</div></div>`;
+            bodyHtml += `<div style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(255,255,255,.1)"><div style="font-size:10.5px;color:var(--text-muted);font-weight:700;margin-bottom:6px">📝 ملاحظات العميل</div><div style="font-size:12.5px;color:#e2e8f0;line-height:1.7">${formatSafeRichText(o.notes)}</div></div>`;
         }
     }
     sheetBody.innerHTML = bodyHtml;
@@ -890,14 +956,23 @@ function renderOrders(){
 
 function buildImagesPreviewHtml(o){
     let images = [];
-    if(o.hasRx && o.rxImage) images.push({src:o.rxImage, label:'الروشتة'});
-    if(o.items && o.items.length>0){ o.items.forEach(item=>{ if(item.image && item.image.trim() !== '') images.push({src:item.image, label:item.name}); }); }
+    if(o.hasRx && o.rxImage){
+        const safeRx = safeImageSrc(o.rxImage);
+        if(safeRx) images.push({src:safeRx, label:'الروشتة'});
+    }
+    if(o.items && o.items.length>0){
+        o.items.forEach(item=>{
+            const safeItemImg = safeImageSrc(item?.image || '');
+            if(safeItemImg) images.push({src:safeItemImg, label:item?.name || ''});
+        });
+    }
     if(images.length === 0) return '';
     const maxShow = 3;
     let html = '<div class="order-images-preview">';
     images.slice(0, maxShow).forEach(img=>{
-        const safeLabel = img.label.replace(/'/g,"\\'");
-        html += `<div class="order-preview-img" onclick="event.stopPropagation();openImageViewer('${img.src}','${safeLabel}')"><img src="${img.src}" alt=""></div>`;
+        const safeSrc = escapeHtml(img.src);
+        const safeLabel = escapeHtml(img.label);
+        html += `<div class="order-preview-img" data-src="${safeSrc}" data-label="${safeLabel}" onclick="event.stopPropagation();openImageViewerFromEl(this)"><img src="${safeSrc}" alt="${safeLabel}"></div>`;
     });
     if(images.length > maxShow) html += `<div class="order-preview-count">+${images.length-maxShow}</div>`;
     html += '</div>';
@@ -913,25 +988,25 @@ function renderNewOrderCard(o){
     const filterType = getOrderFilterType(o);
     let detailsHtml = '';
     if(filterType === 'trip'){
-        detailsHtml = `<div class="order-detail-row"><i class="fas fa-flag-checkered"></i><span>الوجهة: <b>${o.to||'غير محدد'}</b></span></div><div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>من: <b>${o.from||o.customerArea||'غير محدد'}</b></span></div>`;
+        detailsHtml = `<div class="order-detail-row"><i class="fas fa-flag-checkered"></i><span>الوجهة: <b>${escapeHtml(o.to||'غير محدد')}</b></span></div><div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>من: <b>${escapeHtml(o.from||o.customerArea||'غير محدد')}</b></span></div>`;
     } else if(filterType === 'shipping'){
-        detailsHtml = `<div class="order-detail-row"><i class="fas fa-flag-checkered"></i><span>إلى: <b>${o.toAddr||o.to||'-'}</b></span></div><div class="order-detail-row"><i class="fas fa-home"></i><span>من: <b>${o.fromAddr||o.from||'-'}</b></span></div><div class="order-detail-row"><i class="fas fa-box"></i><span>المحتويات: <b>${o.details||'-'}</b></span></div>`;
+        detailsHtml = `<div class="order-detail-row"><i class="fas fa-flag-checkered"></i><span>إلى: <b>${escapeHtml(o.toAddr||o.to||'-')}</b></span></div><div class="order-detail-row"><i class="fas fa-home"></i><span>من: <b>${escapeHtml(o.fromAddr||o.from||'-')}</b></span></div><div class="order-detail-row"><i class="fas fa-box"></i><span>المحتويات: <b>${formatSafeRichText(o.details||'-')}</b></span></div>`;
     } else {
-        detailsHtml = `<div class="order-detail-row"><i class="fas fa-list"></i><span>تفاصيل: <b>${o.details||'-'}</b></span></div><div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>عنوان: <b>${o.to||'-'}</b></span></div>`;
+        detailsHtml = `<div class="order-detail-row"><i class="fas fa-list"></i><span>تفاصيل: <b>${formatSafeRichText(o.details||'-')}</b></span></div><div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>عنوان: <b>${escapeHtml(o.to||'-')}</b></span></div>`;
     }
     const imagesHtml = buildImagesPreviewHtml(o);
-    return `<div class="order-card new-order" style="--oc:${color}">
+    return `<div class="order-card new-order" style="--oc:${escapeHtml(color)}">
         <div class="order-top">
             <div class="order-type-block">
-                <div class="order-icon" style="background:${color}"><i class="fas ${icon}"></i></div>
-                <div class="order-info"><div class="order-type-name">${type}</div><div class="order-time-small"><i class="far fa-clock"></i> ${timeStr}</div></div>
+                <div class="order-icon" style="background:${escapeHtml(color)}"><i class="fas ${escapeHtml(icon)}"></i></div>
+                <div class="order-info"><div class="order-type-name">${escapeHtml(type)}</div><div class="order-time-small"><i class="far fa-clock"></i> ${escapeHtml(timeStr)}</div></div>
             </div>
             <div class="order-price-big">${getCardPrice(o)}${getOfferBadge(o)}</div>
         </div>
         ${detailsHtml}
-        <div class="order-detail-row"><i class="fas fa-user"></i><span>العميل: <b>${custName}</b></span></div>
+        <div class="order-detail-row"><i class="fas fa-user"></i><span>العميل: <b>${escapeHtml(custName)}</b></span></div>
         ${imagesHtml}
-        <button class="btn-action btn-accept" onclick="acceptOrder('${o.id}')"><i class="fas fa-check-circle"></i> اقبل الطلب</button>
+        <button class="btn-action btn-accept" data-order-id="${escapeHtml(o.id)}" onclick="acceptOrderFromEl(this)"><i class="fas fa-check-circle"></i> اقبل الطلب</button>
     </div>`;
 }
 function renderActiveOrderCard(o){
@@ -940,35 +1015,37 @@ function renderActiveOrderCard(o){
     const icon = getOrderIcon(type);
     const timeStr = o.orderTimeString || formatTime(o.time);
     const phone = o.customerPhone || o.phone || '';
+    const safeTel = sanitizeTel(phone);
+    const safeOrderId = escapeHtml(o.id);
     const custName = o.customerName || o.name || 'عميل';
     const filterType = getOrderFilterType(o);
     let detailsHtml = '';
-    if(filterType === 'trip') detailsHtml = `<div class="order-detail-row"><i class="fas fa-flag-checkered"></i><span>الوجهة: <b>${o.to||'غير محدد'}</b></span></div>`;
-    else detailsHtml = `<div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>عنوان: <b>${o.to||'-'}</b></span></div>`;
+    if(filterType === 'trip') detailsHtml = `<div class="order-detail-row"><i class="fas fa-flag-checkered"></i><span>الوجهة: <b>${escapeHtml(o.to||'غير محدد')}</b></span></div>`;
+    else detailsHtml = `<div class="order-detail-row"><i class="fas fa-map-marker-alt"></i><span>عنوان: <b>${escapeHtml(o.to||'-')}</b></span></div>`;
     const imagesHtml = buildImagesPreviewHtml(o);
     const isPharma = filterType === 'pharma';
     const hasPrice = o.pharmacyPrice && Number(o.pharmacyPrice) > 0;
     let waitingBadge = '';
     if(isPharma && !hasPrice) waitingBadge = `<div style="background:rgba(245,158,11,.2);border:1px dashed rgba(245,158,11,.5);border-radius:10px;padding:8px 12px;margin-top:10px;font-size:11px;color:#fbbf24;font-weight:800;text-align:center"><i class="fas fa-hourglass-half"></i> في انتظار سعر الصيدلية</div>`;
     else if(isPharma && hasPrice) waitingBadge = `<div style="background:rgba(16,185,129,.15);border:1px solid rgba(16,185,129,.4);border-radius:10px;padding:8px 12px;margin-top:10px;font-size:11px;color:#34d399;font-weight:800;text-align:center"><i class="fas fa-check-circle"></i> سعر الصيدلية: ${Number(o.pharmacyPrice).toFixed(0)} ج</div>`;
-    return `<div class="order-card" style="--oc:${color}" onclick="openOrderActions('${o.id}')">
+    return `<div class="order-card" style="--oc:${escapeHtml(color)}" data-order-id="${safeOrderId}" onclick="openOrderActionsFromEl(this)">
         <div class="order-top">
             <div class="order-type-block">
-                <div class="order-icon" style="background:${color}"><i class="fas ${icon}"></i></div>
-                <div class="order-info"><div class="order-type-name">${type}</div><div class="order-time-small"><i class="far fa-clock"></i> ${timeStr}</div></div>
+                <div class="order-icon" style="background:${escapeHtml(color)}"><i class="fas ${escapeHtml(icon)}"></i></div>
+                <div class="order-info"><div class="order-type-name">${escapeHtml(type)}</div><div class="order-time-small"><i class="far fa-clock"></i> ${escapeHtml(timeStr)}</div></div>
             </div>
             <span class="status-badge status-active"><i class="fas fa-motorcycle"></i> جارية</span>
         </div>
         ${detailsHtml}
-        <div class="order-detail-row"><i class="fas fa-user"></i><span>العميل: <b>${custName}</b> • ${phone}</span></div>
+        <div class="order-detail-row"><i class="fas fa-user"></i><span>العميل: <b>${escapeHtml(custName)}</b> • ${escapeHtml(phone)}</span></div>
         <div class="order-detail-row"><i class="fas fa-money-bill-wave"></i><span>السعر: <b style="color:var(--success)">${getDisplayPrice(o)}</b></span></div>
         ${getOfferBadge(o)}
         ${imagesHtml}
         ${waitingBadge}
         <div class="order-tap-hint"><i class="fas fa-hand-pointer"></i> اضغط لعرض التفاصيل</div>
         <div class="order-actions">
-            <a href="tel:${phone}" class="btn-action btn-call" onclick="event.stopPropagation()"><i class="fas fa-phone"></i> اتصال بالعميل</a>
-            <button class="btn-action btn-finish" onclick="event.stopPropagation();finishOrder('${o.id}')"><i class="fas fa-check-double"></i> إنهاء الطلب</button>
+            ${safeTel ? `<a href="tel:${escapeHtml(safeTel)}" class="btn-action btn-call" onclick="event.stopPropagation()"><i class="fas fa-phone"></i> اتصال بالعميل</a>` : ''}
+            <button class="btn-action btn-finish" data-order-id="${safeOrderId}" onclick="event.stopPropagation();finishOrderFromEl(this)"><i class="fas fa-check-double"></i> إنهاء الطلب</button>
         </div>
     </div>`;
 }
@@ -978,15 +1055,15 @@ function renderHistoryOrderCard(o){
     const icon = getOrderIcon(type);
     const timeStr = o.orderTimeString || formatTime(o.time);
     const custName = o.customerName || o.name || 'عميل';
-    return `<div class="order-card" style="--oc:${color}" onclick="openOrderActions('${o.id}')">
+    return `<div class="order-card" style="--oc:${escapeHtml(color)}" data-order-id="${escapeHtml(o.id)}" onclick="openOrderActionsFromEl(this)">
         <div class="order-top">
             <div class="order-type-block">
-                <div class="order-icon" style="background:${color}"><i class="fas ${icon}"></i></div>
-                <div class="order-info"><div class="order-type-name">${type}</div><div class="order-time-small"><i class="far fa-clock"></i> ${timeStr}</div></div>
+                <div class="order-icon" style="background:${escapeHtml(color)}"><i class="fas ${escapeHtml(icon)}"></i></div>
+                <div class="order-info"><div class="order-type-name">${escapeHtml(type)}</div><div class="order-time-small"><i class="far fa-clock"></i> ${escapeHtml(timeStr)}</div></div>
             </div>
             <span class="status-badge status-done"><i class="fas fa-check"></i> مكتملة</span>
         </div>
-        <div class="order-detail-row"><i class="fas fa-user"></i><span>العميل: <b>${custName}</b></span></div>
+        <div class="order-detail-row"><i class="fas fa-user"></i><span>العميل: <b>${escapeHtml(custName)}</b></span></div>
         <div class="order-detail-row"><i class="fas fa-money-bill-wave"></i><span>السعر: <b style="color:var(--success)">${getDisplayPrice(o)}</b></span></div>
         ${getOfferBadge(o)}
     </div>`;
@@ -1003,18 +1080,38 @@ async function acceptOrder(id){
         return;
     }
 
-    showConfirm('fa-check-circle','قبول الطلب','هل أنت متأكد من قبول الطلب؟',()=>{
+    showConfirm('fa-check-circle','قبول الطلب','هل أنت متأكد من قبول الطلب؟', async ()=>{
         if(hasReachedMaxOrders()){ showToast('وصلت للحد الأقصى!','error'); return; }
-        db.ref('orders/'+id).update({
-            status:'active',
-            driverKey:driverData.key,
-            driverName:driverData.name,
-            driverPhone:driverData.phone,
-            driverRole:driverData.role,
-            acceptedAt:Date.now(),
-            driverAcceptedAt:Date.now()
-        }).then(()=>{ showSuccess('تم القبول! ✅','الطلب اتنقل لطلباتك الجارية.'); })
-        .catch(e=>showToast('خطأ في قبول الطلب','error'));
+        try{
+            const ref = db.ref('orders/' + id);
+            await ref.once('value');
+            const result = await ref.transaction((current)=>{
+                if(!current || current.status !== 'ready_for_driver' || current.driverKey) return undefined;
+                const now = Date.now();
+                return {
+                    ...current,
+                    status: 'active',
+                    ...(current.isShipping ? { shipStatus: 'accepted' } : {}),
+                    driverKey: driverData.key,
+                    driverName: driverData.name,
+                    driverPhone: driverData.phone,
+                    driverRole: driverData.role,
+                    acceptedAt: now,
+                    driverAcceptedAt: now
+                };
+            }, undefined, false);
+            if(!result.committed){
+                const latest = result.snapshot ? result.snapshot.val() : null;
+                if(latest?.status === 'active') showToast('⚠️ تم قبول هذا الطلب بواسطة سائق آخر','warning');
+                else if(latest?.status === 'cancelled') showToast('⚠️ تم إلغاء هذا الطلب من العميل','warning');
+                else showToast('تعذر قبول الطلب — تم تحديث حالته','error');
+                return;
+            }
+            showSuccess('تم القبول! ✅','الطلب اتنقل لطلباتك الجارية.');
+        }catch(e){
+            console.error('Accept order failed:', e);
+            showToast('خطأ في قبول الطلب','error');
+        }
     });
 }
 function finishOrder(id){
@@ -1023,10 +1120,29 @@ function finishOrder(id){
     const isPharma = filterType === 'pharma';
     const hasPrice = o.pharmacyPrice && Number(o.pharmacyPrice) > 0;
     if(isPharma && !hasPrice){ showToast('⏳ لازم تستنى سعر الصيدلية الأول','error'); return; }
-    showConfirm('fa-check-double','إنهاء الطلب','هل وصلت للعميل وسلّمت الطلب؟',()=>{
-        db.ref('orders/'+id).update({ status:'completed', completedAt:Date.now() })
-        .then(()=>{ showSuccess('تم التسليم! 🎉','الطلب اتمم واتضاف لمحفظتك.'); })
-        .catch(e=>showToast('خطأ في إنهاء الطلب','error'));
+    showConfirm('fa-check-double','إنهاء الطلب','هل وصلت للعميل وسلّمت الطلب؟', async ()=>{
+        try{
+            const ref = db.ref('orders/' + id);
+            await ref.once('value');
+            const result = await ref.transaction((current)=>{
+                if(!current || current.status !== 'active' || !isAssignedToCurrentDriver(current)) return undefined;
+                if(getOrderFilterType(current) === 'pharma' && !(Number(current.pharmacyPrice) > 0)) return undefined;
+                return {
+                    ...current,
+                    status: 'completed',
+                    ...(current.isShipping ? { shipStatus: 'delivered' } : {}),
+                    completedAt: Date.now()
+                };
+            }, undefined, false);
+            if(!result.committed){
+                showToast('تعذر إنهاء الطلب — راجع حالته الحالية','error');
+                return;
+            }
+            showSuccess('تم التسليم! 🎉','الطلب اتمم واتضاف لمحفظتك.');
+        }catch(e){
+            console.error('Finish order failed:', e);
+            showToast('خطأ في إنهاء الطلب','error');
+        }
     });
 }
 
@@ -1149,7 +1265,8 @@ function openAreaPicker(){
         let html = '';
         cachedAreas.forEach(a=>{
             const isSel = (a === selectedArea);
-            html += `<div class="area-item ${isSel?'selected':''}" onclick="pickArea('${a}')"><div class="area-item-icon"><i class="fas fa-map-marker-alt"></i></div><div class="area-item-name">${a}</div>${isSel?'<i class="fas fa-check-circle area-item-check"></i>':''}</div>`;
+            const safeArea = escapeHtml(a);
+            html += `<div class="area-item ${isSel?'selected':''}" data-area="${safeArea}" onclick="pickAreaFromEl(this)"><div class="area-item-icon"><i class="fas fa-map-marker-alt"></i></div><div class="area-item-name">${safeArea}</div>${isSel?'<i class="fas fa-check-circle area-item-check"></i>':''}</div>`;
         });
         list.innerHTML = html;
     }

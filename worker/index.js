@@ -242,7 +242,12 @@ export default {
   async fetch(request, env) {
     try {
       return await handleRequest(request, env);
-    } catch {
+    } catch (error) {
+      console.error(JSON.stringify({
+        event: 'worker_error',
+        path: new URL(request.url).pathname,
+        error: error instanceof Error ? error.message : String(error),
+      }));
       const origin = request.headers.get('Origin') || '';
       return jsonResponse({ error: 'INTERNAL_ERROR' }, 500, origin, allowedOrigins(env));
     }
