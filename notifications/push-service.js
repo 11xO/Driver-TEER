@@ -2,8 +2,20 @@
     'use strict';
 
     const FCM_VAPID_KEY = 'BMTIVpkxVjTc3xpTD8Catb46pKiWfTm8wSdJvwQ5GiOwYDWVpI4WBI7iNjOlrxp7ZUhTY6RuBhX14o79jUwtPbk';
+    const PUSH_WORKER_URL = 'https://teer-driver-push.zezozezo2000a.workers.dev';
     let messagingSetupPromise = null;
     let serviceWorkerRegistrationPromise = null;
+    let swMessageListenerBound = false;
+
+    function notifyCustomerForOrder(orderId, event) {
+        if (!orderId || (event !== 'accepted' && event !== 'completed')) return Promise.resolve(false);
+        return fetch(`${PUSH_WORKER_URL}/api/notify-customer`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId: String(orderId), event }),
+            keepalive: true
+        }).then((res) => res.ok).catch(() => false);
+    }
 
     function cfg() {
         return global.TeerNotifications.config;
@@ -45,6 +57,33 @@
     function registerServiceWorker() {
         if (!('serviceWorker' in navigator)) {
             return Promise.reject(new Error('Service workers are not supported'));
+        }
+        if (!swMessageListenerBound) {
+            swMessageListenerBound = true;
+            navigator.serviceWorker.addEventListener('message', (event) => {
+                if (event.data && event.data.type === 'PUSH_RECEIVED' && event.data.payload) {
+                    const payload = event.data.payload;
+                    const notification = payload.notification || {};
+                    const data = payload.data || {};
+                    ingest({
+                        id: data.tag || (data.orderId ? `order-${data.orderId}` : undefined),
+                        category: data.category || (data.orderId ? 'orders' : 'system'),
+                        orderType: data.orderType || '',
+                        orderId: data.orderId || '',
+                        title: notification.title || data.title || '🔔 طلب جديد في منطقتك!',
+                        body: notification.body || data.body || 'وصلك إشعار جديد',
+                        pickup: data.pickup || '',
+                        dropoff: data.dropoff || '',
+                        area: data.area || '',
+                        icon: notification.icon || data.icon || cfg().ASSETS.icon,
+                        badge: notification.badge || data.badge || cfg().ASSETS.badge,
+                        image: notification.image || data.image || cfg().ASSETS.image,
+                        url: data.url || notification.click_action || './index.html',
+                        time: Date.now(),
+                        read: false
+                    }, { notifyPopup: true, notifySystemIfHidden: false, vibrate: true, sound: true });
+                }
+            });
         }
         if (!serviceWorkerRegistrationPromise) {
             serviceWorkerRegistrationPromise = navigator.serviceWorker.register('./sw.js').catch((error) => {
@@ -206,10 +245,12 @@
     global.TeerNotifications = global.TeerNotifications || {};
     global.TeerNotifications.push = {
         FCM_VAPID_KEY,
+        PUSH_WORKER_URL,
         registerServiceWorker,
         initializeMessaging,
         updateDriverToken,
         clearDriverToken,
+        notifyCustomerForOrder,
         ingest,
         showSystemNotification,
         sendTestNotification,

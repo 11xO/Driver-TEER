@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildCustomerFcmV1Message,
+  buildCustomerOrderNotification,
   buildFcmV1Message,
   buildOrderNotification,
   collectEligibleDriverTargets,
@@ -291,4 +293,131 @@ test('isInvalidTokenError detects UNREGISTERED and INVALID_ARGUMENT responses on
   assert.equal(isInvalidTokenError(404, { error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }), true);
   assert.equal(isInvalidTokenError(400, { error: { details: [{ errorCode: 'INVALID_ARGUMENT' }] } }), true);
   assert.equal(isInvalidTokenError(500, { error: { status: 'INTERNAL' } }), false);
+});
+
+test('buildCustomerOrderNotification and buildCustomerFcmV1Message build valid customer push payloads', () => {
+  const accepted = buildCustomerOrderNotification({
+    customerPhone: '01012345678',
+    driverName: 'أحمد',
+    type: 'مشوار',
+    orderType: 'trip',
+  }, 'accepted');
+  assert.equal(accepted.phone, '01012345678');
+  assert.equal(accepted.routeHash, '#orders');
+  assert.ok(accepted.title.includes('قبل طلبك'));
+  assert.ok(accepted.body.includes('أحمد'));
+
+  const shippingDone = buildCustomerOrderNotification({
+    phone: '01012345678',
+    isShipping: true,
+    type: 'شحنة',
+  }, 'completed');
+  assert.equal(shippingDone.routeHash, '#shipping');
+  assert.ok(shippingDone.title.includes('شحنتك'));
+
+  assert.equal(buildCustomerOrderNotification({ customerPhone: '01012345678' }, 'unknown'), null);
+  assert.equal(buildCustomerOrderNotification({}, 'accepted'), null);
+
+  const payload = buildCustomerFcmV1Message({
+    token: 'cust-tok-1',
+    orderId: 'ord_99',
+    notification: accepted,
+    customerUrls: {
+      link: 'https://11xo.github.io/TEER/',
+      icon: 'https://11xo.github.io/TEER/icons/logo-192.webp',
+    },
+  });
+  assert.equal(payload.message.token, 'cust-tok-1');
+  assert.equal(payload.message.data.url, 'https://11xo.github.io/TEER/#orders');
+  assert.equal(payload.message.webpush.headers.TTL, '3600');
+  assert.equal(payload.message.webpush.fcm_options.link, 'https://11xo.github.io/TEER/#orders');
+  assert.equal(payload.message.android.ttl, '3600s');
+});
+
+test('Worker /api/notify-customer sends pushes, dedups, checks status, clears stale tokens, and rejects bad origins', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const sa = await generateTestServiceAccount();
+  const now = 1_750_000_000_000;
+  const fcmCalls = [];
+  const patches = [];
+  let currentOrder = { status: 'active', customerPhone: '01012345678', driverName: 'محمود', type: 'مشوار', orderType: 'trip' };
+  let currentToken = 'cust-live';
+  const env = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: sa.json,
+    ALLOWED_ORIGINS: 'https://11xo.github.io,https://localhost',
+    FIREBASE_DATABASE_URL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
+    DRIVER_APP_ORIGIN: 'https://11xo.github.io/Driver-TEER/',
+    CUSTOMER_APP_ORIGIN: 'https://11xo.github.io/TEER/',
+  };
+
+  const mockFetch = async (url, options = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'mock-oauth-token', expires_in: 3600 });
+    }
+    if (url.endsWith('/orders/ord_c1.json') && (!options.method || options.method === 'GET')) {
+      return Response.json(currentOrder);
+    }
+    if (url.endsWith('/orders/ord_c1.json') && options.method === 'PATCH') {
+      patches.push({ url, body: JSON.parse(options.body) });
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/customers/01012345678/fcmToken.json')) {
+      return Response.json(currentToken);
+    }
+    if (url.endsWith('/customers/01012345678.json') && options.method === 'PATCH') {
+      patches.push({ url, body: JSON.parse(options.body) });
+      return Response.json({ ok: true });
+    }
+    if (url === 'https://fcm.googleapis.com/v1/projects/family-4ff2a/messages:send') {
+      const sent = JSON.parse(options.body);
+      fcmCalls.push(sent);
+      if (sent.message.token === 'cust-stale') {
+        return Response.json({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 });
+      }
+      return Response.json({ name: 'projects/family-4ff2a/messages/2' });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const badOrigin = await handleRequest(new Request('https://worker.test/api/notify-customer', {
+    method: 'POST',
+    headers: { Origin: 'https://evil.test', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_c1', event: 'accepted' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false });
+  assert.equal(badOrigin.status, 403);
+
+  const wrongStatus = await handleRequest(new Request('https://worker.test/api/notify-customer', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_c1', event: 'completed' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false });
+  assert.equal((await wrongStatus.json()).status, 'skipped');
+
+  const ok = await handleRequest(new Request('https://worker.test/api/notify-customer', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_c1', event: 'accepted' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false });
+  assert.equal((await ok.json()).status, 'sent');
+  assert.equal(fcmCalls.length, 1);
+  assert.ok(patches.some((p) => p.url.endsWith('/orders/ord_c1.json') && p.body.customerAcceptedPushSentAt === now));
+
+  const dup = await handleRequest(new Request('https://worker.test/api/notify-customer', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_c1', event: 'accepted' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now + 1000, useTokenCache: false });
+  assert.equal((await dup.json()).status, 'already_notified');
+  assert.equal(fcmCalls.length, 1);
+
+  currentOrder = { ...currentOrder, status: 'completed' };
+  currentToken = 'cust-stale';
+  const stale = await handleRequest(new Request('https://worker.test/api/notify-customer', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId: 'ord_c1', event: 'completed' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now + 2000, useTokenCache: false });
+  assert.equal((await stale.json()).removedStaleToken, true);
+  assert.ok(patches.some((p) => p.url.endsWith('/customers/01012345678.json') && p.body.fcmToken === null));
 });

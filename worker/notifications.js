@@ -7,7 +7,7 @@ function location(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, MAX_LOCATION_LENGTH) : '';
 }
 
-function cleanPhone(value) {
+export function cleanPhone(value) {
   return typeof value === 'string' || typeof value === 'number' ? String(value).replace(/\D/g, '') : '';
 }
 
@@ -144,7 +144,7 @@ export function buildFcmV1Message({ token, orderId, notification, driverUrls }) 
       webpush: {
         headers: {
           Urgency: 'high',
-          TTL: '300',
+          TTL: '3600',
         },
         notification: {
           title: notification.title,
@@ -169,11 +169,99 @@ export function buildFcmV1Message({ token, orderId, notification, driverUrls }) 
       },
       android: {
         priority: 'high',
-        ttl: '300s',
+        ttl: '3600s',
         notification: {
           title: notification.title,
           body: notification.body,
           image: imageUrl,
+          tag,
+          default_sound: true,
+          default_vibrate_timings: true,
+        },
+      },
+    },
+  };
+}
+
+export function buildCustomerOrderNotification(order, event) {
+  if (!order || typeof order !== 'object') return null;
+  if (event !== 'accepted' && event !== 'completed') return null;
+  const phone = cleanPhone(order.customerPhone || order.phone);
+  if (!phone || !isValidDatabaseKey(phone)) return null;
+
+  const isShipping = Boolean(order.isShipping || order.orderType === 'shipping');
+  const routeHash = isShipping ? '#shipping' : '#orders';
+  const driverName = typeof order.driverName === 'string' ? order.driverName.trim().slice(0, 60) : '';
+  const typeLabel = typeof order.type === 'string' && order.type.trim() ? order.type.trim().slice(0, 40) : 'طلبك';
+
+  if (event === 'accepted') {
+    return {
+      phone,
+      event,
+      routeHash,
+      title: isShipping ? '🚚 المندوب قبل شحنتك!' : '🛵 الكابتن قبل طلبك وفي الطريق!',
+      body: driverName
+        ? `${driverName} قبل ${typeLabel} وبيتحرك نحوك الآن.`
+        : `تم قبول ${typeLabel} وجاري التنفيذ الآن.`,
+    };
+  }
+
+  return {
+    phone,
+    event,
+    routeHash,
+    title: isShipping ? '📦 تم تسليم شحنتك بنجاح!' : '✅ تم تسليم طلبك بنجاح!',
+    body: `شكراً لاستخدامك TEER! تم إنهاء ${typeLabel}.`,
+  };
+}
+
+export function buildCustomerFcmV1Message({ token, orderId, notification, customerUrls }) {
+  const tag = `customer-order-${orderId}-${notification.event}`;
+  const targetUrl = new URL(notification.routeHash || '#orders', customerUrls.link).href;
+  return {
+    message: {
+      token,
+      notification: {
+        title: notification.title,
+        body: notification.body,
+      },
+      data: {
+        title: notification.title,
+        body: notification.body,
+        url: targetUrl,
+        orderId: String(orderId),
+        event: notification.event,
+        tag,
+        icon: customerUrls.icon,
+        badge: customerUrls.icon,
+      },
+      webpush: {
+        headers: {
+          Urgency: 'high',
+          TTL: '3600',
+        },
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          icon: customerUrls.icon,
+          badge: customerUrls.icon,
+          dir: 'rtl',
+          lang: 'ar',
+          tag,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [200, 100, 200],
+        },
+        fcm_options: {
+          link: targetUrl,
+        },
+      },
+      android: {
+        priority: 'high',
+        ttl: '3600s',
+        notification: {
+          title: notification.title,
+          body: notification.body,
           tag,
           default_sound: true,
           default_vibrate_timings: true,

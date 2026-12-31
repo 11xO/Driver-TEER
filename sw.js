@@ -1,6 +1,6 @@
 importScripts('./firebase-messaging-sw.js');
 
-const CACHE_NAME = 'teer-driver-v5';
+const CACHE_NAME = 'teer-driver-v6';
 const urlsToCache = [
   './index.html',
   './manifest.json',
@@ -49,43 +49,55 @@ self.addEventListener('activate', event => {
   );
 });
 
+function isStaticImageRequest(request) {
+  const path = new URL(request.url).pathname.toLowerCase();
+  return path.endsWith('.png') || path.endsWith('.webp') || path.endsWith('.ico');
+}
+
 self.addEventListener('fetch', event => {
-  if (event.request.url.includes('firebase') ||
-      event.request.url.includes('googleapis') ||
-      event.request.url.includes('gstatic')) {
+  if (event.request.method !== 'GET') return;
+  const url = event.request.url;
+  if (url.includes('firebase') ||
+      url.includes('googleapis') ||
+      url.includes('gstatic') ||
+      url.includes('workers.dev')) {
     return;
   }
 
-  event.respondWith(
-    caches.match(event.request)
-      .then(response => {
-        if (response) {
-          fetch(event.request).then(fetchResponse => {
-            if (fetchResponse && fetchResponse.status === 200) {
-              caches.open(CACHE_NAME).then(cache => {
-                cache.put(event.request, fetchResponse.clone());
-              });
-            }
-          }).catch(() => {});
-          return response;
-        }
-
+  // Cache-first for static image assets.
+  if (isStaticImageRequest(event.request)) {
+    event.respondWith(
+      caches.match(event.request).then(cached => {
+        if (cached) return cached;
         return fetch(event.request).then(response => {
-          if (!response || response.status !== 200 || response.type !== 'basic') {
-            return response;
+          if (response && response.status === 200 && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
           }
-          const responseToCache = response.clone();
-          caches.open(CACHE_NAME).then(cache => {
-            cache.put(event.request, responseToCache);
-          });
           return response;
-        }).catch(() => {
-          if (event.request.destination === 'document') {
-            return caches.match('./index.html');
-          }
-          return new Response('', { status: 408, statusText: 'Offline' });
-        });
+        }).catch(() => new Response('', { status: 408, statusText: 'Offline' }));
       })
+    );
+    return;
+  }
+
+  // Network-first for HTML/JS/CSS/JSON so drivers receive updates immediately.
+  event.respondWith(
+    fetch(event.request).then(response => {
+      if (response && response.status === 200 && response.type === 'basic') {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+      }
+      return response;
+    }).catch(() =>
+      caches.match(event.request).then(cached => {
+        if (cached) return cached;
+        if (event.request.destination === 'document') {
+          return caches.match('./index.html');
+        }
+        return new Response('', { status: 408, statusText: 'Offline' });
+      })
+    )
   );
 });
 

@@ -1108,6 +1108,7 @@ async function acceptOrder(id){
                 return;
             }
             showSuccess('تم القبول! ✅','الطلب اتنقل لطلباتك الجارية.');
+            void window.TeerNotifications?.push?.notifyCustomerForOrder?.(id, 'accepted');
         }catch(e){
             console.error('Accept order failed:', e);
             showToast('خطأ في قبول الطلب','error');
@@ -1139,6 +1140,7 @@ function finishOrder(id){
                 return;
             }
             showSuccess('تم التسليم! 🎉','الطلب اتمم واتضاف لمحفظتك.');
+            void window.TeerNotifications?.push?.notifyCustomerForOrder?.(id, 'completed');
         }catch(e){
             console.error('Finish order failed:', e);
             showToast('خطأ في إنهاء الطلب','error');
@@ -1359,5 +1361,15 @@ function logout(){
     });
 }
 document.addEventListener('visibilitychange', ()=>{
-    if(!document.hidden){ renderOrders(); updateStats(); updateWallet(); }
+    if(!document.hidden){
+        renderOrders(); updateStats(); updateWallet();
+        if('serviceWorker' in navigator && window.TeerNotifications?.push){
+            registerAppServiceWorker().then((reg)=>reg.update()).catch(()=>{});
+            if(driverData && 'Notification' in window && Notification.permission === 'granted' && !driverData.fcmToken){
+                initializeFirebaseMessaging()
+                    .then((messaging)=>{ if(messaging) return updateDriverFcmToken(messaging); })
+                    .catch(()=>{});
+            }
+        }
+    }
 });

@@ -1,18 +1,5 @@
-importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js');
-
-firebase.initializeApp({
-    apiKey: 'AIzaSyAR98tJfqxO0_LZT7GRn-peOqQB1PgP6D4',
-    authDomain: 'family-4ff2a.firebaseapp.com',
-    databaseURL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
-    projectId: 'family-4ff2a',
-    storageBucket: 'family-4ff2a.firebasestorage.app',
-    messagingSenderId: '768819804736',
-    appId: '1:768819804736:web:7c207601fbd88522e23da5',
-    measurementId: 'G-3MP7BG06GS'
-});
-
-const messaging = firebase.messaging();
+// Pure native Web Push Service Worker handler — zero external CDN dependencies
+// so background notifications wake reliably even when the PWA is closed.
 
 function getAppScope() {
     return (self.registration && self.registration.scope) || `${self.location.origin}/`;
@@ -53,22 +40,31 @@ const ORDER_TITLES = {
     custom: '✨ طلب خاص جديد في منطقتك!'
 };
 
-messaging.onBackgroundMessage((payload) => {
-    const data = payload.data || {};
+self.addEventListener('push', (event) => {
+    let payload = {};
+    try {
+        payload = event.data ? event.data.json() : {};
+    } catch {
+        payload = { body: event.data ? event.data.text() : '' };
+    }
+    if (!payload || typeof payload !== 'object') {
+        payload = { body: String(payload || '') };
+    }
 
-    // لو الرسالة فيها notification جاهز، فايربيس/المتصفح بيعرضه تلقائياً؛ هنا بنعالج رسائل الـ data فقط لمنع التكرار
-    if (payload.notification) return;
+    const notification = payload.notification && typeof payload.notification === 'object' ? payload.notification : {};
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
 
     const orderType = data.orderType || '';
-    const title = data.title || ORDER_TITLES[orderType] || '🔔 طلب جديد في منطقتك!';
-    const body = data.body || 'وصلك طلب جديد';
-    const url = safeNotificationURL(data.url || './index.html');
-    const icon = resolveNotificationAsset(data.icon, 'icon-192.png');
-    const badge = resolveNotificationAsset(data.badge, 'badge-96.png');
-    const image = resolveNotificationAsset(data.image, 'notification-image.png');
-    const tag = data.tag || `order-${data.orderId || Date.now()}`;
+    const title = notification.title || data.title || ORDER_TITLES[orderType] || '🔔 طلب جديد في منطقتك!';
+    const body = notification.body || data.body || 'وصلك طلب جديد';
+    const url = safeNotificationURL(data.url || notification.click_action || './index.html');
+    const icon = resolveNotificationAsset(notification.icon || data.icon, 'icon-192.png');
+    const badge = resolveNotificationAsset(notification.badge || data.badge, 'badge-96.png');
+    const image = resolveNotificationAsset(notification.image || data.image, 'notification-image.png');
+    const tag = data.tag || notification.tag || `order-${data.orderId || Date.now()}`;
+    const appScope = getAppScope();
 
-    return self.registration.showNotification(title, {
+    const notifyPromise = self.registration.showNotification(title, {
         body,
         icon,
         badge,
@@ -90,6 +86,18 @@ messaging.onBackgroundMessage((payload) => {
             orderType
         }
     });
+
+    const broadcastPromise = self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientsList) => {
+            for (const client of clientsList) {
+                if (client.url.startsWith(appScope)) {
+                    client.postMessage({ type: 'PUSH_RECEIVED', payload });
+                }
+            }
+        })
+        .catch(() => {});
+
+    event.waitUntil(Promise.all([notifyPromise, broadcastPromise]));
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -97,7 +105,10 @@ self.addEventListener('notificationclick', (event) => {
     if (event.action === 'dismiss') return;
 
     const appScope = getAppScope();
-    const targetUrl = safeNotificationURL(event.notification.data && event.notification.data.url);
+    const rawData = event.notification.data || {};
+    const fcmMsg = rawData.FCM_MSG || {};
+    const rawUrl = rawData.url || (fcmMsg.data && fcmMsg.data.url) || (fcmMsg.fcmOptions && fcmMsg.fcmOptions.link);
+    const targetUrl = safeNotificationURL(rawUrl);
 
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {

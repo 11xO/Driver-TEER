@@ -17,3 +17,4 @@ head_sampling_rate = 0.1
 ALLOWED_ORIGINS = "https://11xo.github.io,https://localhost"
 FIREBASE_DATABASE_URL = "https://family-4ff2a-default-rtdb.firebaseio.com"
 DRIVER_APP_ORIGIN = "https://11xo.github.io/Driver-TEER/"
+CUSTOMER_APP_ORIGIN = "https://11xo.github.io/TEER/"

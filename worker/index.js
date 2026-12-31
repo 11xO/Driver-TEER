@@ -1,4 +1,6 @@
 import {
+  buildCustomerFcmV1Message,
+  buildCustomerOrderNotification,
   buildFcmV1Message,
   buildOrderNotification,
   collectEligibleDriverTargets,
@@ -14,6 +16,7 @@ import {
 
 const DEFAULT_DATABASE_URL = 'https://family-4ff2a-default-rtdb.firebaseio.com';
 const DEFAULT_DRIVER_APP_ORIGIN = 'https://11xo.github.io/Driver-TEER/';
+const DEFAULT_CUSTOMER_APP_ORIGIN = 'https://11xo.github.io/TEER/';
 const DEFAULT_ALLOWED_ORIGINS = 'https://11xo.github.io,https://localhost';
 const MAX_ORDER_AGE_MS = 10 * 60 * 1000;
 const MAX_CONCURRENCY = 20;
@@ -75,6 +78,20 @@ function driverAppUrls(env) {
   };
 }
 
+function customerAppUrls(env) {
+  let base;
+  try { base = new URL(env.CUSTOMER_APP_ORIGIN || DEFAULT_CUSTOMER_APP_ORIGIN); }
+  catch { throw new Error('CUSTOMER_APP_ORIGIN must be a valid HTTPS URL.'); }
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) {
+    throw new Error('CUSTOMER_APP_ORIGIN must be a valid HTTPS base URL.');
+  }
+  if (!base.pathname.endsWith('/')) base.pathname += '/';
+  return {
+    icon: new URL('icons/logo-192.webp', base).href,
+    link: base.href,
+  };
+}
+
 function databaseUrlFor(env) {
   const raw = env.FIREBASE_DATABASE_URL || DEFAULT_DATABASE_URL;
   const parsed = new URL(raw);
@@ -84,16 +101,21 @@ function databaseUrlFor(env) {
   return parsed.href.replace(/\/+$/, '');
 }
 
-async function readOrderId(request) {
+async function readJsonPayload(request) {
   if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) return null;
   const text = await request.text();
   if (text.length > 2048) return null;
   try {
     const parsed = JSON.parse(text);
-    return isValidOrderId(parsed?.orderId) ? parsed.orderId : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
   }
+}
+
+async function readOrderId(request) {
+  const parsed = await readJsonPayload(request);
+  return isValidOrderId(parsed?.orderId) ? parsed.orderId : null;
 }
 
 async function clearStaleTokenIfUnchanged(databaseUrl, area, key, staleToken, accessToken, fetchImpl) {
@@ -101,6 +123,112 @@ async function clearStaleTokenIfUnchanged(databaseUrl, area, key, staleToken, ac
   if (current === staleToken) {
     await patchRtdb(databaseUrl, ['providers', area, key], { fcmToken: null, fcmTokenUpdatedAt: null }, accessToken, fetchImpl).catch(() => {});
   }
+}
+
+async function clearStaleCustomerTokenIfUnchanged(databaseUrl, phone, staleToken, accessToken, fetchImpl) {
+  const current = await readRtdb(databaseUrl, ['customers', phone, 'fcmToken'], accessToken, fetchImpl).catch(() => null);
+  if (current === staleToken) {
+    await patchRtdb(databaseUrl, ['customers', phone], { fcmToken: null, fcmTokenUpdatedAt: null }, accessToken, fetchImpl).catch(() => {});
+  }
+}
+
+async function handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache }) {
+  if (!origin || !allowed.has(origin)) {
+    return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
+  }
+  const payload = await readJsonPayload(request);
+  const orderId = isValidOrderId(payload?.orderId) ? payload.orderId : null;
+  const event = payload?.event === 'accepted' || payload?.event === 'completed' ? payload.event : null;
+  if (!orderId || !event) {
+    return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+  }
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: 'PUSH_NOT_CONFIGURED' }, 503, origin, allowed);
+  }
+
+  const now = nowMs();
+  pruneRecent(now);
+  const dedupeKey = `customer:${orderId}:${event}`;
+  if (recentlyNotified.has(dedupeKey)) {
+    return jsonResponse({ status: 'already_notified', orderId, event }, 200, origin, allowed);
+  }
+
+  let serviceAccount;
+  let databaseUrl;
+  let customerUrls;
+  try {
+    serviceAccount = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    databaseUrl = databaseUrlFor(env);
+    customerUrls = customerAppUrls(env);
+  } catch (error) {
+    return jsonResponse({ error: 'SERVER_CONFIG_ERROR', message: error.message }, 500, origin, allowed);
+  }
+
+  const accessToken = await getAccessToken(serviceAccount, { fetchImpl, nowMs, useCache: useTokenCache });
+  const order = await readRtdb(databaseUrl, ['orders', orderId], accessToken, fetchImpl);
+  const expectedStatus = event === 'accepted' ? 'active' : 'completed';
+  const sentField = event === 'accepted' ? 'customerAcceptedPushSentAt' : 'customerCompletedPushSentAt';
+  if (!order || order.status !== expectedStatus) {
+    return jsonResponse({ status: 'skipped', reason: 'order_not_ready' }, 200, origin, allowed);
+  }
+  if (order[sentField]) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    return jsonResponse({ status: 'already_notified', orderId, event }, 200, origin, allowed);
+  }
+
+  const notification = buildCustomerOrderNotification(order, event);
+  if (!notification) {
+    return jsonResponse({ status: 'skipped', reason: 'incomplete_order' }, 200, origin, allowed);
+  }
+
+  const rawToken = await readRtdb(databaseUrl, ['customers', notification.phone, 'fcmToken'], accessToken, fetchImpl);
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!token) {
+    return jsonResponse({ status: 'no_token', orderId, event }, 200, origin, allowed);
+  }
+
+  const message = buildCustomerFcmV1Message({
+    token,
+    orderId,
+    notification,
+    customerUrls,
+  });
+  const result = await sendFcmV1({
+    projectId: serviceAccount.projectId,
+    accessToken,
+    message,
+    fetchImpl,
+  });
+
+  if (result.ok) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    await patchRtdb(databaseUrl, ['orders', orderId], { [sentField]: now }, accessToken, fetchImpl).catch(() => {});
+    return jsonResponse({
+      status: 'sent',
+      orderId,
+      event,
+      successCount: 1,
+      failureCount: 0,
+    }, 200, origin, allowed);
+  }
+
+  if (result.invalidToken) {
+    await clearStaleCustomerTokenIfUnchanged(databaseUrl, notification.phone, token, accessToken, fetchImpl);
+    return jsonResponse({
+      status: 'invalid_token',
+      orderId,
+      event,
+      removedStaleToken: true,
+    }, 200, origin, allowed);
+  }
+
+  return jsonResponse({
+    status: 'failed',
+    orderId,
+    event,
+    successCount: 0,
+    failureCount: 1,
+  }, 200, origin, allowed);
 }
 
 export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = Date.now, useTokenCache = true } = {}) {
@@ -119,6 +247,10 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
       service: 'teer-driver-push',
       configured: Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON),
     }, 200, origin, allowed);
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/notify-customer') {
+    return handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache });
   }
 
   if (request.method !== 'POST' || url.pathname !== '/api/notify-drivers') {
