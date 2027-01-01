@@ -461,3 +461,102 @@ export function buildAdminRegistrationFcmV1Message({ token, registrationId, noti
     },
   };
 }
+
+const VALID_NOTIF_TYPES = new Set(['info', 'success', 'warning', 'error']);
+
+export function buildCustomCustomerNotification(record) {
+  if (!record || typeof record !== 'object') return null;
+  const title = typeof record.title === 'string' ? record.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  const body = typeof record.body === 'string' ? record.body.trim().slice(0, 600) : '';
+  if (!title || !body) return null;
+  const rawType = typeof record.type === 'string' ? record.type.trim().toLowerCase() : 'info';
+  const notifType = VALID_NOTIF_TYPES.has(rawType) ? rawType : 'info';
+  return { title, body, notifType };
+}
+
+export function collectCustomerPushTargets(customers, { targetType = 'all', area = '', targetPhones = null, blacklist = {} } = {}) {
+  if (!customers || typeof customers !== 'object') return [];
+  const normalizedArea = typeof area === 'string' ? area.trim() : '';
+  const hasExplicitPhones = Boolean(targetPhones && typeof targetPhones === 'object');
+  const targetsByToken = new Map();
+
+  for (const [key, customer] of Object.entries(customers)) {
+    if (!customer || typeof customer !== 'object') continue;
+    const phone = cleanPhone(customer.phone || key);
+    if (!phone || !isValidDatabaseKey(phone)) continue;
+    if (customer.isSuspended === true) continue;
+    if (blacklist && blacklist[phone] !== null && blacklist[phone] !== undefined) continue;
+    if (hasExplicitPhones) {
+      if (!targetPhones[phone]) continue;
+    } else if (targetType === 'area') {
+      const custArea = typeof customer.area === 'string' ? customer.area.trim() : '';
+      if (!normalizedArea || custArea !== normalizedArea) continue;
+    }
+    const token = typeof customer.fcmToken === 'string' ? customer.fcmToken.trim() : '';
+    if (!token) continue;
+
+    const existing = targetsByToken.get(token);
+    if (existing) existing.phones.push(phone);
+    else targetsByToken.set(token, { token, phones: [phone] });
+  }
+
+  return [...targetsByToken.values()].sort((a, b) => a.token.localeCompare(b.token));
+}
+
+export function buildAdminToCustomerFcmV1Message({ token, notificationId, notification, customerUrls }) {
+  const tag = `customer-admin-${notificationId}`;
+  const targetUrl = new URL('#home', customerUrls.link).href;
+  return {
+    message: {
+      token,
+      notification: {
+        title: notification.title,
+        body: notification.body,
+      },
+      data: {
+        title: notification.title,
+        body: notification.body,
+        url: targetUrl,
+        notificationId: String(notificationId),
+        event: 'admin_notification',
+        notifType: notification.notifType || 'info',
+        tag,
+        icon: customerUrls.icon,
+        badge: customerUrls.icon,
+      },
+      webpush: {
+        headers: {
+          Urgency: 'high',
+          TTL: '3600',
+        },
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          icon: customerUrls.icon,
+          badge: customerUrls.icon,
+          dir: 'rtl',
+          lang: 'ar',
+          tag,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [200, 100, 200],
+        },
+        fcm_options: {
+          link: targetUrl,
+        },
+      },
+      android: {
+        priority: 'high',
+        ttl: '3600s',
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          tag,
+          channel_id: 'teer_orders',
+          default_sound: true,
+          default_vibrate_timings: true,
+        },
+      },
+    },
+  };
+}

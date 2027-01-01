@@ -3,12 +3,15 @@ import test from 'node:test';
 import {
   buildAdminRegistrationFcmV1Message,
   buildAdminRegistrationNotification,
+  buildAdminToCustomerFcmV1Message,
+  buildCustomCustomerNotification,
   buildCustomerFcmV1Message,
   buildCustomerOrderNotification,
   buildDriverTopicName,
   buildFcmV1Message,
   buildOrderNotification,
   collectAdminPushTargets,
+  collectCustomerPushTargets,
   collectEligibleDriverTargets,
   getDriverType,
   getOrderFilterType,
@@ -710,4 +713,54 @@ test('Worker /api/notify-admin-registration sends FCM pushes for driver and cust
   assert.equal(res.removedStaleTokens, 1);
   assert.ok(patches.some((p) => p.url.endsWith('/driver_registrations/dr_1.json') && p.body.adminPushSentAt === now));
   assert.ok(patches.some((p) => p.url.endsWith('/admin_push_tokens.json') && p.body.adm2 === null));
+});
+
+test('Worker /api/notify-customer-custom supports single and broadcast customer pushes', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const sa = await generateTestServiceAccount();
+  const now = 1_750_000_000_000;
+  const notif = buildCustomCustomerNotification({ title: 'تنبيه', body: 'رسالة جديدة', type: 'warning' });
+  assert.equal(notif.notifType, 'warning');
+  const targets = collectCustomerPushTargets({
+    '01011112222': { phone: '01011112222', area: 'اجا', fcmToken: 'tok-1' },
+    '01033334444': { phone: '01033334444', area: 'برج النور', fcmToken: 'tok-2' },
+  }, { targetType: 'area', area: 'اجا' });
+  assert.equal(targets.length, 1);
+  const built = buildAdminToCustomerFcmV1Message({
+    token: 'tok-1',
+    notificationId: 'n_1',
+    notification: notif,
+    customerUrls: { link: 'https://family-4ff2a.web.app/', icon: 'https://family-4ff2a.web.app/icons/logo-192.webp' },
+  });
+  assert.equal(built.message.data.event, 'admin_notification');
+
+  const env = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: sa.json,
+    ALLOWED_ORIGINS: 'https://11xo.github.io,https://localhost',
+    FIREBASE_DATABASE_URL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
+    CUSTOMER_APP_ORIGIN: 'https://family-4ff2a.web.app/',
+  };
+  const patches = [];
+  const mockFetch = async (url, options = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'mock', expires_in: 3600 });
+    if (url.endsWith('/blacklist.json')) return Response.json({});
+    if (url.endsWith('/user_notifications/01011112222/n_1.json') && (!options.method || options.method === 'GET')) {
+      return Response.json({ title: 'تنبيه', body: 'رسالة جديدة', type: 'warning', sentAt: now - 1000 });
+    }
+    if (url.endsWith('/user_notifications/01011112222/n_1.json') && options.method === 'PATCH') {
+      patches.push(JSON.parse(options.body));
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/customers/01011112222/fcmToken.json')) return Response.json('tok-1');
+    if (url.endsWith('/messages:send')) return Response.json({ name: 'ok' });
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+  const res = await (await handleRequest(new Request('https://worker.test/api/notify-customer-custom', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetType: 'single', phone: '01011112222', notificationId: 'n_1' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false })).json();
+  assert.equal(res.status, 'sent');
+  assert.equal(patches[0].pushSentAt, now);
 });

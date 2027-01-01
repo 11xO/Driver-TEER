@@ -172,6 +172,17 @@ export async function batchClearStaleAdminTokens(databaseUrl, staleKeys, accessT
   return patchRtdb(databaseUrl, ['admin_push_tokens'], updates, accessToken, fetchImpl);
 }
 
+export async function batchClearStaleCustomerTokens(databaseUrl, stalePhones, accessToken, fetchImpl = fetch) {
+  const uniquePhones = [...new Set((stalePhones || []).filter((p) => typeof p === 'string' && p.trim()))];
+  if (!uniquePhones.length) return null;
+  const updates = {};
+  for (const phone of uniquePhones) {
+    updates[`${phone}/fcmToken`] = null;
+    updates[`${phone}/fcmTokenUpdatedAt`] = null;
+  }
+  return patchRtdb(databaseUrl, ['customers'], updates, accessToken, fetchImpl);
+}
+
 export async function sendFcmV1({ projectId, accessToken, message, fetchImpl = fetch }) {
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`;
   const response = await fetchImpl(endpoint, {

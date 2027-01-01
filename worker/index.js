@@ -1,12 +1,16 @@
 import {
   buildAdminRegistrationFcmV1Message,
   buildAdminRegistrationNotification,
+  buildAdminToCustomerFcmV1Message,
+  buildCustomCustomerNotification,
   buildCustomerFcmV1Message,
   buildCustomerOrderNotification,
   buildDriverTopicName,
   buildFcmV1Message,
   buildOrderNotification,
+  cleanPhone,
   collectAdminPushTargets,
+  collectCustomerPushTargets,
   collectDriverTopicState,
   getDriverType,
   getDriverTypeForOrder,
@@ -16,6 +20,7 @@ import {
 } from './notifications.js';
 import {
   batchClearStaleAdminTokens,
+  batchClearStaleCustomerTokens,
   batchClearStaleProviderTokens,
   getAccessToken,
   parseServiceAccount,
@@ -523,6 +528,269 @@ async function handleNotifyAdminRegistration(request, env, origin, allowed, { fe
   }, 200, origin, allowed);
 }
 
+async function handleNotifyCustomerCustom(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit }) {
+  if (!origin || !allowed.has(origin)) {
+    return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
+  }
+  if (enforceRateLimit) {
+    const rl = checkRateLimit(`cust-custom:${clientIpFrom(request)}`, 30, RATE_LIMIT_WINDOW_MS, nowMs());
+    if (rl.limited) {
+      return jsonResponse({ error: 'RATE_LIMITED', retryAfterSeconds: rl.retryAfterSeconds }, 429, origin, allowed, { 'Retry-After': String(rl.retryAfterSeconds) });
+    }
+  }
+  const payload = await readJsonPayload(request);
+  const targetType = payload?.targetType === 'single' || payload?.targetType === 'all' || payload?.targetType === 'area'
+    ? payload.targetType
+    : null;
+  if (!targetType) {
+    return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+  }
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: 'PUSH_NOT_CONFIGURED' }, 503, origin, allowed);
+  }
+
+  let serviceAccount;
+  let databaseUrl;
+  let customerUrls;
+  try {
+    serviceAccount = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    databaseUrl = databaseUrlFor(env);
+    customerUrls = customerAppUrls(env);
+  } catch (error) {
+    return jsonResponse({ error: 'SERVER_CONFIG_ERROR', message: error.message }, 500, origin, allowed);
+  }
+
+  const now = nowMs();
+  pruneRecent(now);
+
+  if (targetType === 'single') {
+    const phone = cleanPhone(payload?.phone);
+    const notificationId = isValidOrderId(payload?.notificationId) ? payload.notificationId : null;
+    if (!phone || !isValidDatabaseKey(phone) || !notificationId) {
+      return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+    }
+    const dedupeKey = `cust-custom:single:${phone}:${notificationId}`;
+    if (recentlyNotified.has(dedupeKey)) {
+      return jsonResponse({ status: 'already_notified', targetType: 'single', phone, notificationId }, 200, origin, allowed);
+    }
+
+    const accessToken = await getAccessToken(serviceAccount, { fetchImpl, nowMs, useCache: useTokenCache });
+    const [record, blacklistResult] = await Promise.all([
+      readRtdb(databaseUrl, ['user_notifications', phone, notificationId], accessToken, fetchImpl),
+      readBlacklistCached(databaseUrl, accessToken, { fetchImpl, nowMs, useCache: useTokenCache }),
+    ]);
+    if (!record || typeof record !== 'object') {
+      return jsonResponse({ status: 'skipped', reason: 'notification_not_found' }, 200, origin, allowed);
+    }
+    if (record.pushSentAt) {
+      recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+      return jsonResponse({ status: 'already_notified', targetType: 'single', phone, notificationId }, 200, origin, allowed);
+    }
+    if (Number.isFinite(Number(record.sentAt)) && now - Number(record.sentAt) > MAX_REGISTRATION_AGE_MS) {
+      return jsonResponse({ status: 'skipped', reason: 'notification_too_old' }, 200, origin, allowed);
+    }
+    if (blacklistResult.data && blacklistResult.data[phone] !== null && blacklistResult.data[phone] !== undefined) {
+      return jsonResponse({ status: 'skipped', reason: 'customer_blacklisted' }, 200, origin, allowed);
+    }
+    const notification = buildCustomCustomerNotification(record);
+    if (!notification) {
+      return jsonResponse({ status: 'skipped', reason: 'incomplete_notification' }, 200, origin, allowed);
+    }
+    const rawToken = await readRtdb(databaseUrl, ['customers', phone, 'fcmToken'], accessToken, fetchImpl);
+    const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+    if (!token) {
+      return jsonResponse({ status: 'no_token', targetType: 'single', phone, notificationId }, 200, origin, allowed);
+    }
+    const message = buildAdminToCustomerFcmV1Message({
+      token,
+      notificationId,
+      notification,
+      customerUrls,
+    });
+    const result = await sendFcmV1({
+      projectId: serviceAccount.projectId,
+      accessToken,
+      message,
+      fetchImpl,
+    });
+    if (result.ok) {
+      recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+      await patchRtdb(databaseUrl, ['user_notifications', phone, notificationId], { pushSentAt: now }, accessToken, fetchImpl).catch(() => {});
+      return jsonResponse({
+        status: 'sent',
+        targetType: 'single',
+        phone,
+        notificationId,
+        successCount: 1,
+        failureCount: 0,
+      }, 200, origin, allowed);
+    }
+    if (result.invalidToken) {
+      await clearStaleCustomerTokenIfUnchanged(databaseUrl, phone, token, accessToken, fetchImpl);
+      return jsonResponse({
+        status: 'invalid_token',
+        targetType: 'single',
+        phone,
+        notificationId,
+        removedStaleToken: true,
+      }, 200, origin, allowed);
+    }
+    return jsonResponse({
+      status: 'failed',
+      targetType: 'single',
+      phone,
+      notificationId,
+      successCount: 0,
+      failureCount: 1,
+    }, 200, origin, allowed);
+  }
+
+  const broadcastId = isValidOrderId(payload?.broadcastId) ? payload.broadcastId : null;
+  if (!broadcastId) {
+    return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+  }
+  const offset = Number.isInteger(payload?.offset) && payload.offset >= 0 ? payload.offset : 0;
+  const dedupeKey = `cust-custom:broadcast:${broadcastId}`;
+  if (offset === 0 && recentlyNotified.has(dedupeKey)) {
+    return jsonResponse({ status: 'already_notified', broadcastId }, 200, origin, allowed);
+  }
+
+  let subrequestsUsed = 0;
+  const accessToken = await getAccessToken(serviceAccount, { fetchImpl, nowMs, useCache: useTokenCache });
+  subrequestsUsed += 1;
+  const [broadcast, customers, blacklistResult] = await Promise.all([
+    readRtdb(databaseUrl, ['customer_broadcasts', broadcastId], accessToken, fetchImpl),
+    readRtdb(databaseUrl, ['customers'], accessToken, fetchImpl),
+    readBlacklistCached(databaseUrl, accessToken, { fetchImpl, nowMs, useCache: useTokenCache }),
+  ]);
+  subrequestsUsed += 2 + (blacklistResult.usedSubrequest ? 1 : 0);
+
+  if (!broadcast || typeof broadcast !== 'object') {
+    return jsonResponse({ status: 'skipped', reason: 'broadcast_not_found' }, 200, origin, allowed);
+  }
+  if (broadcast.pushSentAt) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    return jsonResponse({ status: 'already_notified', broadcastId }, 200, origin, allowed);
+  }
+  if (Number.isFinite(Number(broadcast.sentAt)) && now - Number(broadcast.sentAt) > MAX_REGISTRATION_AGE_MS) {
+    return jsonResponse({ status: 'skipped', reason: 'broadcast_too_old' }, 200, origin, allowed);
+  }
+  const notification = buildCustomCustomerNotification(broadcast);
+  if (!notification) {
+    return jsonResponse({ status: 'skipped', reason: 'incomplete_broadcast' }, 200, origin, allowed);
+  }
+  const effectiveTargetType = broadcast.targetType === 'area' ? 'area' : 'all';
+  const effectiveArea = typeof broadcast.area === 'string' ? broadcast.area.trim() : '';
+  const targets = collectCustomerPushTargets(customers, {
+    targetType: effectiveTargetType,
+    area: effectiveArea,
+    targetPhones: broadcast.targetPhones && typeof broadcast.targetPhones === 'object' ? broadcast.targetPhones : null,
+    blacklist: blacklistResult.data,
+  });
+
+  if (!targets.length) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    await patchRtdb(databaseUrl, ['customer_broadcasts', broadcastId], {
+      pushSentAt: now,
+      pushTargetCount: 0,
+      pushSuccessCount: 0,
+      pushFailureCount: 0,
+    }, accessToken, fetchImpl).catch(() => {});
+    return jsonResponse({
+      status: 'no_tokens',
+      broadcastId,
+      targetType: effectiveTargetType,
+      area: effectiveArea,
+      targetCount: 0,
+      successCount: 0,
+      failureCount: 0,
+    }, 200, origin, allowed);
+  }
+
+  const availableBudget = Math.max(0, MAX_EXTERNAL_SUBREQUESTS - subrequestsUsed - RESERVED_FINAL_PATCH_SUBREQUESTS);
+  const remainingTargets = targets.slice(offset);
+  const directSlice = remainingTargets.slice(0, availableBudget);
+  let successCount = 0;
+  let failureCount = 0;
+  const stalePhones = [];
+
+  for (let i = 0; i < directSlice.length; i += MAX_CONCURRENCY) {
+    const batch = directSlice.slice(i, i + MAX_CONCURRENCY);
+    const results = await Promise.allSettled(batch.map(async (target) => {
+      const message = buildAdminToCustomerFcmV1Message({
+        token: target.token,
+        notificationId: broadcastId,
+        notification,
+        customerUrls,
+      });
+      const result = await sendFcmV1({
+        projectId: serviceAccount.projectId,
+        accessToken,
+        message,
+        fetchImpl,
+      });
+      return { target, result };
+    }));
+    for (const settled of results) {
+      if (settled.status !== 'fulfilled') {
+        failureCount += 1;
+        continue;
+      }
+      const { target, result } = settled.value;
+      if (result.ok) successCount += 1;
+      else {
+        failureCount += 1;
+        if (result.invalidToken) {
+          for (const p of target.phones) stalePhones.push(p);
+        }
+      }
+    }
+  }
+
+  const remainingCount = Math.max(0, remainingTargets.length - directSlice.length);
+  const hasMore = remainingCount > 0;
+  const uniqueStalePhones = [...new Set(stalePhones)];
+  const cleanupTasks = [];
+  if (uniqueStalePhones.length > 0) {
+    cleanupTasks.push(batchClearStaleCustomerTokens(databaseUrl, uniqueStalePhones, accessToken, fetchImpl).catch(() => {}));
+  }
+  if (!hasMore) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    cleanupTasks.push(patchRtdb(databaseUrl, ['customer_broadcasts', broadcastId], { pushSentAt: now }, accessToken, fetchImpl).catch(() => {}));
+  }
+  if (cleanupTasks.length > 0) {
+    await Promise.all(cleanupTasks);
+  }
+
+  if (hasMore) {
+    return jsonResponse({
+      status: 'partial',
+      partial: true,
+      broadcastId,
+      targetType: effectiveTargetType,
+      area: effectiveArea,
+      targetCount: targets.length,
+      processedCount: directSlice.length,
+      remainingCount,
+      nextOffset: offset + directSlice.length,
+      successCount,
+      failureCount,
+      removedStaleTokens: uniqueStalePhones.length,
+    }, 200, origin, allowed);
+  }
+
+  return jsonResponse({
+    status: 'sent',
+    broadcastId,
+    targetType: effectiveTargetType,
+    area: effectiveArea,
+    targetCount: targets.length,
+    successCount,
+    failureCount,
+    removedStaleTokens: uniqueStalePhones.length,
+  }, 200, origin, allowed);
+}
+
 export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = Date.now, useTokenCache = true, enforceRateLimit = useTokenCache } = {}) {
   const url = new URL(request.url);
   const origin = request.headers.get('Origin') || '';
@@ -551,6 +819,10 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
 
   if (request.method === 'POST' && url.pathname === '/api/notify-admin-registration') {
     return handleNotifyAdminRegistration(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/notify-customer-custom') {
+    return handleNotifyCustomerCustom(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit });
   }
 
   if (request.method !== 'POST' || url.pathname !== '/api/notify-drivers') {
