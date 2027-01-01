@@ -89,16 +89,6 @@
         }).then((res) => res.ok).catch(() => false);
     }
 
-    function notifyAdminForRegistration(registrationId) {
-        if (!registrationId) return Promise.resolve(false);
-        return fetch(`${PUSH_WORKER_URL}/api/notify-admin-registration`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ registrationId: String(registrationId), kind: 'driver' }),
-            keepalive: true
-        }).then((res) => res.ok).catch(() => false);
-    }
-
     function syncDriverTopicSubscription(driverData, action = 'subscribe', previousToken = '') {
         if (!driverData || !driverData.area || !driverData.key) return Promise.resolve(false);
         if (action !== 'subscribe' && action !== 'unsubscribe') return Promise.resolve(false);
@@ -492,7 +482,6 @@
         clearDriverToken,
         syncDriverTopicSubscription,
         notifyCustomerForOrder,
-        notifyAdminForRegistration,
         ingest,
         showSystemNotification,
         sendTestNotification,
