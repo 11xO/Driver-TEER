@@ -1,16 +1,43 @@
 <div class="login-screen" id="loginSection" style="display:none">
     <div class="login-card">
         <div class="login-logo"><img src="./logo.png" alt="TEER"></div>
-        <div class="login-title">أهلاً يا كابتن 👋</div>
-        <div class="login-sub">سجل دخولك وابدأ شغلك</div>
-        <div class="inp-wrap">
-            <button type="button" class="area-trigger-btn" id="areaTriggerBtn" onclick="openAreaPicker()">
-                <span id="areaTriggerLabel">📍 اختر منطقتك...</span>
-            </button>
-            <i class="fas fa-map-marker-alt" style="position:absolute;right:18px;top:50%;transform:translateY(-50%);color:var(--text-muted);font-size:15px;pointer-events:none"></i>
+        <div class="login-title" id="authCardTitle">أهلاً يا كابتن 👋</div>
+        <div class="login-sub" id="authCardSub">سجل دخولك وابدأ شغلك</div>
+        <div class="auth-mode-tabs" id="authModeTabs" role="tablist">
+            <button type="button" class="auth-mode-tab active" id="authTabLogin" role="tab" aria-selected="true" onclick="switchAuthMode('login')">تسجيل دخول</button>
+            <button type="button" class="auth-mode-tab" id="authTabRegister" role="tab" aria-selected="false" onclick="switchAuthMode('register')">تسجيل سائق جديد</button>
         </div>
-        <div class="inp-wrap"><input type="tel" id="phoneInput" placeholder="رقم موبايلك (11 رقم)" maxlength="11"><i class="fas fa-mobile-alt"></i></div>
-        <div class="inp-wrap"><input type="password" id="codeInput" placeholder="كود الدخول" maxlength="6"><i class="fas fa-lock"></i></div>
-        <button class="btn-main" onclick="driverLogin()"><i class="fas fa-sign-in-alt"></i> دخول</button>
+        <div id="driverLoginForm">
+            <div class="inp-wrap">
+                <button type="button" class="area-trigger-btn" id="areaTriggerBtn" onclick="openAreaPicker()">
+                    <span id="areaTriggerLabel">📍 اختر منطقتك...</span>
+                </button>
+                <i class="fas fa-map-marker-alt" style="position:absolute;right:18px;top:50%;transform:translateY(-50%);color:var(--text-muted);font-size:15px;pointer-events:none"></i>
+            </div>
+            <div class="inp-wrap"><input type="tel" id="phoneInput" placeholder="رقم موبايلك (11 رقم)" maxlength="11"><i class="fas fa-mobile-alt"></i></div>
+            <div class="inp-wrap"><input type="password" id="codeInput" placeholder="كود الدخول" maxlength="6"><i class="fas fa-lock"></i></div>
+            <button class="btn-main" onclick="driverLogin()"><i class="fas fa-sign-in-alt"></i> دخول</button>
+        </div>
+        <div id="driverRegisterForm" style="display:none">
+            <div class="inp-wrap"><input type="text" id="regNameInput" placeholder="اسمك الكامل" maxlength="80" autocomplete="name"><i class="fas fa-user"></i></div>
+            <div class="inp-wrap"><input type="tel" id="regPhoneInput" placeholder="رقم موبايلك (11 رقم)" maxlength="11" inputmode="tel" autocomplete="tel"><i class="fas fa-mobile-alt"></i></div>
+            <div class="inp-wrap">
+                <button type="button" class="area-trigger-btn" id="regAreaTriggerBtn" onclick="openAreaPicker()">
+                    <span id="regAreaTriggerLabel">📍 اختر منطقتك...</span>
+                </button>
+                <i class="fas fa-map-marker-alt" style="position:absolute;right:18px;top:50%;transform:translateY(-50%);color:var(--text-muted);font-size:15px;pointer-events:none"></i>
+            </div>
+            <div class="inp-wrap">
+                <select id="regRoleSelect" aria-label="نوع العمل">
+                    <option value="">اختر نوع العمل...</option>
+                    <option value="سائق توك توك ومشوار">🛵 سائق توك توك ومشوار</option>
+                    <option value="مندوب عام">🛍️ مندوب عام (ماركت / صيدلية / خضار / خاص)</option>
+                    <option value="مندوب شحن">🚚 مندوب شحن</option>
+                </select>
+                <i class="fas fa-briefcase"></i>
+            </div>
+            <button type="button" class="btn-main" id="regSubmitBtn" onclick="submitDriverRegistration()"><i class="fas fa-paper-plane"></i> إرسال طلب التسجيل</button>
+        </div>
+        <div id="driverWaitingBox" class="driver-wait-box" style="display:none"></div>
     </div>
 </div>

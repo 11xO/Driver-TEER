@@ -296,3 +296,98 @@ test('Driver-TEER notification-ui uses safe data attributes and app.js enforces 
   blacklistListener.cb({ exists: () => true, val: () => true });
   assert.equal(stored2.driver_data, undefined, 'Blacklisted driver session must be cleared');
 });
+
+test('Driver-TEER submits driver registration to driver_registrations, notifies admin worker, and cleans up listener', async () => {
+  const fakeDom = createFakeDom();
+  fakeDom.get('regNameInput').value = 'أحمد السائق';
+  fakeDom.get('regPhoneInput').value = '01055556666';
+  fakeDom.get('regRoleSelect').value = 'مندوب عام';
+
+  const writes = [];
+  const notifiedIds = [];
+  const listeners = [];
+  const detached = [];
+  const stored = {};
+
+  function makeRef(path, filter = null) {
+    return {
+      path,
+      filter,
+      key: path === 'driver_registrations' ? 'new_drv_reg_1' : null,
+      orderByChild(child) { return makeRef(path, { child }); },
+      equalTo(val) { return makeRef(path, { ...filter, val }); },
+      push() {
+        return {
+          key: 'new_drv_reg_1',
+          async set(value) { writes.push({ path: `${path}/new_drv_reg_1`, value }); },
+        };
+      },
+      async set(value) { writes.push({ path, value }); },
+      async update(value) { writes.push({ path, value }); },
+      on(event, cb) { listeners.push({ path, event, cb }); return cb; },
+      off(event, cb) { detached.push({ path, event, cb }); },
+      async once() {
+        return {
+          exists: () => false,
+          val: () => null,
+          forEach() {},
+        };
+      },
+    };
+  }
+
+  const ctx = {
+    console,
+    scrollTo() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+    navigator: { userAgent: 'TestAgent/1.0' },
+    localStorage: {
+      getItem: (k) => stored[k] || null,
+      setItem: (k, v) => { stored[k] = v; },
+      removeItem: (k) => { delete stored[k]; },
+    },
+    location: { reload() {}, hash: '', search: '' },
+    document: fakeDom.document,
+    db: { ref: (path) => makeRef(path) },
+    db2: { ref: (path) => makeRef(path) },
+  };
+  ctx.window = ctx;
+  ctx.TeerNotifications = {
+    ui: { init() {}, updateBellBadge() {}, renderCenter() {}, openCenter() {} },
+    store: { load() {}, has: () => false },
+    push: {
+      isNative: () => false,
+      readOrderIdFromLocation: () => '',
+      initializeMessaging: async () => null,
+      registerServiceWorker: async () => null,
+      notifyAdminForRegistration: async (id) => { notifiedIds.push(id); return true; },
+      ingest() {},
+    },
+    config: {
+      escapeHtml: (v) => String(v ?? ''),
+      getDriverType: () => 'delegate',
+      getOrderFilterType: (o) => o?.orderType || 'market',
+      orderBelongsToDriver: () => true,
+      getCategoryMeta: () => ({ title: 'طلب جديد' }),
+    },
+  };
+
+  vm.runInNewContext(fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8'), ctx);
+  ctx.pickArea('برج النور');
+  await ctx.submitDriverRegistration();
+
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, 'driver_registrations/new_drv_reg_1');
+  assert.equal(writes[0].value.name, 'أحمد السائق');
+  assert.equal(writes[0].value.phone, '01055556666');
+  assert.equal(writes[0].value.area, 'برج النور');
+  assert.equal(writes[0].value.role, 'مندوب عام');
+  assert.equal(writes[0].value.status, 'pending');
+  assert.equal(stored.driver_pending_registration_id, 'new_drv_reg_1');
+  assert.deepEqual(notifiedIds, ['new_drv_reg_1']);
+
+  assert.ok(listeners.some((l) => l.path === 'driver_registrations/new_drv_reg_1'));
+  ctx.detachAllDriverListeners();
+  assert.ok(detached.some((l) => l.path === 'driver_registrations/new_drv_reg_1'));
+});

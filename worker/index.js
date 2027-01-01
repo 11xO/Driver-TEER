@@ -1,9 +1,12 @@
 import {
+  buildAdminRegistrationFcmV1Message,
+  buildAdminRegistrationNotification,
   buildCustomerFcmV1Message,
   buildCustomerOrderNotification,
   buildDriverTopicName,
   buildFcmV1Message,
   buildOrderNotification,
+  collectAdminPushTargets,
   collectDriverTopicState,
   getDriverType,
   getDriverTypeForOrder,
@@ -12,6 +15,7 @@ import {
   isValidOrderId,
 } from './notifications.js';
 import {
+  batchClearStaleAdminTokens,
   batchClearStaleProviderTokens,
   getAccessToken,
   parseServiceAccount,
@@ -25,8 +29,10 @@ import {
 const DEFAULT_DATABASE_URL = 'https://family-4ff2a-default-rtdb.firebaseio.com';
 const DEFAULT_DRIVER_APP_ORIGIN = 'https://11xo.github.io/Driver-TEER/';
 const DEFAULT_CUSTOMER_APP_ORIGIN = 'https://11xo.github.io/TEER/';
+const DEFAULT_ADMIN_APP_ORIGIN = 'https://11xo.github.io/Registrations/';
 const DEFAULT_ALLOWED_ORIGINS = 'https://11xo.github.io,https://localhost,https://family-4ff2a.web.app,https://family-4ff2a.firebaseapp.com,https://teer-driver-4ff2a.web.app,https://teer-driver-4ff2a.firebaseapp.com';
 const MAX_ORDER_AGE_MS = 10 * 60 * 1000;
+const MAX_REGISTRATION_AGE_MS = 15 * 60 * 1000;
 const MAX_CONCURRENCY = 15;
 const MAX_EXTERNAL_SUBREQUESTS = 46;
 const RESERVED_FINAL_PATCH_SUBREQUESTS = 2;
@@ -133,6 +139,21 @@ function customerAppUrls(env) {
   if (!base.pathname.endsWith('/')) base.pathname += '/';
   return {
     icon: new URL('icons/logo-192.webp', base).href,
+    link: base.href,
+  };
+}
+
+function adminAppUrls(env) {
+  let base;
+  try { base = new URL(env.ADMIN_APP_ORIGIN || DEFAULT_ADMIN_APP_ORIGIN); }
+  catch { throw new Error('ADMIN_APP_ORIGIN must be a valid HTTPS URL.'); }
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) {
+    throw new Error('ADMIN_APP_ORIGIN must be a valid HTTPS base URL.');
+  }
+  if (!base.pathname.endsWith('/')) base.pathname += '/';
+  return {
+    icon: new URL('logo.webp', base).href,
+    badge: new URL('logo.webp', base).href,
     link: base.href,
   };
 }
@@ -374,6 +395,134 @@ async function handleNotifyCustomer(request, env, origin, allowed, { fetchImpl, 
   }, 200, origin, allowed);
 }
 
+async function handleNotifyAdminRegistration(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit }) {
+  if (!origin || !allowed.has(origin)) {
+    return jsonResponse({ error: 'INVALID_ORIGIN' }, 403, origin, allowed);
+  }
+  if (enforceRateLimit) {
+    const rl = checkRateLimit(`admin-reg:${clientIpFrom(request)}`, 20, RATE_LIMIT_WINDOW_MS, nowMs());
+    if (rl.limited) {
+      return jsonResponse({ error: 'RATE_LIMITED', retryAfterSeconds: rl.retryAfterSeconds }, 429, origin, allowed, { 'Retry-After': String(rl.retryAfterSeconds) });
+    }
+  }
+  const payload = await readJsonPayload(request);
+  const registrationId = isValidOrderId(payload?.registrationId) ? payload.registrationId : null;
+  const rawKind = payload?.kind === undefined || payload?.kind === null || payload?.kind === '' ? 'customer' : payload.kind;
+  const kind = rawKind === 'customer' || rawKind === 'driver' ? rawKind : null;
+  if (!registrationId || !kind) {
+    return jsonResponse({ error: 'INVALID_REQUEST' }, 400, origin, allowed);
+  }
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: 'PUSH_NOT_CONFIGURED' }, 503, origin, allowed);
+  }
+
+  const now = nowMs();
+  pruneRecent(now);
+  const dedupeKey = `admin-reg:${kind}:${registrationId}`;
+  if (recentlyNotified.has(dedupeKey)) {
+    return jsonResponse({ status: 'already_notified', registrationId, kind }, 200, origin, allowed);
+  }
+
+  let serviceAccount;
+  let databaseUrl;
+  let adminUrls;
+  try {
+    serviceAccount = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    databaseUrl = databaseUrlFor(env);
+    adminUrls = adminAppUrls(env);
+  } catch (error) {
+    return jsonResponse({ error: 'SERVER_CONFIG_ERROR', message: error.message }, 500, origin, allowed);
+  }
+
+  const rtdbNode = kind === 'driver' ? 'driver_registrations' : 'pending_registrations';
+  const accessToken = await getAccessToken(serviceAccount, { fetchImpl, nowMs, useCache: useTokenCache });
+  const registration = await readRtdb(databaseUrl, [rtdbNode, registrationId], accessToken, fetchImpl);
+  if (!registration || registration.status !== 'pending') {
+    return jsonResponse({ status: 'skipped', reason: 'registration_not_pending' }, 200, origin, allowed);
+  }
+  if (registration.adminPushSentAt) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    return jsonResponse({ status: 'already_notified', registrationId, kind }, 200, origin, allowed);
+  }
+  if (Number.isFinite(Number(registration.requestedAt)) && now - Number(registration.requestedAt) > MAX_REGISTRATION_AGE_MS) {
+    return jsonResponse({ status: 'skipped', reason: 'registration_too_old' }, 200, origin, allowed);
+  }
+
+  const notification = buildAdminRegistrationNotification(registration, kind);
+  if (!notification) {
+    return jsonResponse({ status: 'skipped', reason: 'incomplete_registration' }, 200, origin, allowed);
+  }
+
+  const adminTokens = await readRtdb(databaseUrl, ['admin_push_tokens'], accessToken, fetchImpl);
+  const targets = collectAdminPushTargets(adminTokens);
+  if (!targets.length) {
+    return jsonResponse({ status: 'no_admin_tokens', registrationId, kind }, 200, origin, allowed);
+  }
+
+  const sendBudget = Math.max(0, MAX_EXTERNAL_SUBREQUESTS - 3 - RESERVED_FINAL_PATCH_SUBREQUESTS);
+  const sendSlice = targets.slice(0, sendBudget);
+  let successCount = 0;
+  let failureCount = 0;
+  const staleKeys = [];
+
+  for (let i = 0; i < sendSlice.length; i += MAX_CONCURRENCY) {
+    const batch = sendSlice.slice(i, i + MAX_CONCURRENCY);
+    const results = await Promise.allSettled(batch.map(async (target) => {
+      const message = buildAdminRegistrationFcmV1Message({
+        token: target.token,
+        registrationId,
+        notification,
+        adminUrls,
+      });
+      const result = await sendFcmV1({
+        projectId: serviceAccount.projectId,
+        accessToken,
+        message,
+        fetchImpl,
+      });
+      return { target, result };
+    }));
+
+    for (const settled of results) {
+      if (settled.status !== 'fulfilled') {
+        failureCount += 1;
+        continue;
+      }
+      const { target, result } = settled.value;
+      if (result.ok) successCount += 1;
+      else {
+        failureCount += 1;
+        if (result.invalidToken) {
+          for (const key of target.keys) staleKeys.push(key);
+        }
+      }
+    }
+  }
+
+  const uniqueStaleKeys = [...new Set(staleKeys)];
+  const cleanupTasks = [];
+  if (uniqueStaleKeys.length > 0) {
+    cleanupTasks.push(batchClearStaleAdminTokens(databaseUrl, uniqueStaleKeys, accessToken, fetchImpl).catch(() => {}));
+  }
+  if (successCount > 0) {
+    recentlyNotified.set(dedupeKey, now + RECENT_ORDER_TTL_MS);
+    cleanupTasks.push(patchRtdb(databaseUrl, [rtdbNode, registrationId], { adminPushSentAt: now }, accessToken, fetchImpl).catch(() => {}));
+  }
+  if (cleanupTasks.length > 0) {
+    await Promise.all(cleanupTasks);
+  }
+
+  return jsonResponse({
+    status: 'sent',
+    registrationId,
+    kind,
+    targetCount: targets.length,
+    successCount,
+    failureCount,
+    removedStaleTokens: uniqueStaleKeys.length,
+  }, 200, origin, allowed);
+}
+
 export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = Date.now, useTokenCache = true, enforceRateLimit = useTokenCache } = {}) {
   const url = new URL(request.url);
   const origin = request.headers.get('Origin') || '';
@@ -398,6 +547,10 @@ export async function handleRequest(request, env, { fetchImpl = fetch, nowMs = D
 
   if (request.method === 'POST' && url.pathname === '/api/sync-driver-topic') {
     return handleSyncDriverTopic(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit });
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/notify-admin-registration') {
+    return handleNotifyAdminRegistration(request, env, origin, allowed, { fetchImpl, nowMs, useTokenCache, enforceRateLimit });
   }
 
   if (request.method !== 'POST' || url.pathname !== '/api/notify-drivers') {

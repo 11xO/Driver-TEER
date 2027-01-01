@@ -18,3 +18,4 @@ ALLOWED_ORIGINS = "https://11xo.github.io,https://localhost,https://family-4ff2a
 FIREBASE_DATABASE_URL = "https://family-4ff2a-default-rtdb.firebaseio.com"
 DRIVER_APP_ORIGIN = "https://11xo.github.io/Driver-TEER/"
 CUSTOMER_APP_ORIGIN = "https://11xo.github.io/TEER/"
+ADMIN_APP_ORIGIN = "https://11xo.github.io/Registrations/"

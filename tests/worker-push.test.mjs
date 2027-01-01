@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildAdminRegistrationFcmV1Message,
+  buildAdminRegistrationNotification,
   buildCustomerFcmV1Message,
   buildCustomerOrderNotification,
   buildDriverTopicName,
   buildFcmV1Message,
   buildOrderNotification,
+  collectAdminPushTargets,
   collectEligibleDriverTargets,
   getDriverType,
   getOrderFilterType,
@@ -634,4 +637,77 @@ test('Worker enforces rate limiting (429), security headers, and Firebase Hostin
     lastStatus = res.status;
   }
   assert.equal(lastStatus, 429, 'Expected 429 RATE_LIMITED after 15 requests per minute');
+});
+
+test('Worker /api/notify-admin-registration sends FCM pushes for driver and customer registrations and clears stale tokens', async () => {
+  resetRecentOrdersForTest();
+  clearAccessTokenCache();
+  const sa = await generateTestServiceAccount();
+  const now = 1_750_000_000_000;
+  const driverNotif = buildAdminRegistrationNotification({
+    name: 'كابتن عمر',
+    phone: '01033334444',
+    area: 'برج النور',
+    role: 'مندوب عام',
+  }, 'driver');
+  assert.equal(driverNotif.kind, 'driver');
+  const targets = collectAdminPushTargets({
+    a1: { token: 'tok-1', enabled: true },
+    a2: { token: 'tok-1' },
+    a3: { token: 'tok-2', enabled: false },
+  });
+  assert.equal(targets.length, 1);
+  const fcmMsg = buildAdminRegistrationFcmV1Message({
+    token: 'tok-1',
+    registrationId: 'dr_1',
+    notification: driverNotif,
+    adminUrls: {
+      link: 'https://11xo.github.io/Registrations/',
+      icon: 'https://11xo.github.io/Registrations/logo.webp',
+      badge: 'https://11xo.github.io/Registrations/logo.webp',
+    },
+  });
+  assert.equal(fcmMsg.message.data.tag, 'admin-reg-driver-dr_1');
+
+  const env = {
+    FIREBASE_SERVICE_ACCOUNT_JSON: sa.json,
+    ALLOWED_ORIGINS: 'https://11xo.github.io,https://localhost',
+    FIREBASE_DATABASE_URL: 'https://family-4ff2a-default-rtdb.firebaseio.com',
+    ADMIN_APP_ORIGIN: 'https://11xo.github.io/Registrations/',
+  };
+  const patches = [];
+  const mockFetch = async (url, options = {}) => {
+    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'mock', expires_in: 3600 });
+    if (url.endsWith('/driver_registrations/dr_1.json') && (!options.method || options.method === 'GET')) {
+      return Response.json({ status: 'pending', name: 'كابتن عمر', phone: '01033334444', area: 'برج النور', role: 'مندوب عام', requestedAt: now - 1000 });
+    }
+    if (url.endsWith('/driver_registrations/dr_1.json') && options.method === 'PATCH') {
+      patches.push({ url, body: JSON.parse(options.body) });
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith('/admin_push_tokens.json') && (!options.method || options.method === 'GET')) {
+      return Response.json({ adm1: { token: 'tok-live', enabled: true }, adm2: { token: 'tok-bad', enabled: true } });
+    }
+    if (url.endsWith('/admin_push_tokens.json') && options.method === 'PATCH') {
+      patches.push({ url, body: JSON.parse(options.body) });
+      return Response.json({ ok: true });
+    }
+    if (url === 'https://fcm.googleapis.com/v1/projects/family-4ff2a/messages:send') {
+      const sent = JSON.parse(options.body);
+      if (sent.message.token === 'tok-bad') {
+        return Response.json({ error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 });
+      }
+      return Response.json({ name: 'ok' });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+  const res = await (await handleRequest(new Request('https://worker.test/api/notify-admin-registration', {
+    method: 'POST',
+    headers: { Origin: 'https://11xo.github.io', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ registrationId: 'dr_1', kind: 'driver' }),
+  }), env, { fetchImpl: mockFetch, nowMs: () => now, useTokenCache: false })).json();
+  assert.equal(res.status, 'sent');
+  assert.equal(res.removedStaleTokens, 1);
+  assert.ok(patches.some((p) => p.url.endsWith('/driver_registrations/dr_1.json') && p.body.adminPushSentAt === now));
+  assert.ok(patches.some((p) => p.url.endsWith('/admin_push_tokens.json') && p.body.adm2 === null));
 });

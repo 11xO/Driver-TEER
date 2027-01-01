@@ -336,3 +336,128 @@ export function buildCustomerFcmV1Message({ token, orderId, notification, custom
     },
   };
 }
+
+export function buildAdminRegistrationNotification(registration, kind = 'customer') {
+  if (!registration || typeof registration !== 'object') return null;
+  if (kind !== 'customer' && kind !== 'driver') return null;
+  const phone = cleanPhone(registration.phone);
+  if (!phone || !isValidDatabaseKey(phone)) return null;
+
+  const rawName = typeof registration.name === 'string' ? registration.name.replace(/\s+/g, ' ').trim() : '';
+  const name = (rawName || 'مستخدم جديد').slice(0, 80);
+  const rawArea = typeof registration.area === 'string' ? registration.area.replace(/\s+/g, ' ').trim() : '';
+  const area = (rawArea || 'غير محدد').slice(0, 80);
+  const rawRole = typeof registration.role === 'string' ? registration.role.replace(/\s+/g, ' ').trim() : '';
+  const role = kind === 'driver' ? (rawRole || 'سائق').slice(0, 60) : '';
+
+  if (kind === 'driver') {
+    return {
+      kind: 'driver',
+      title: '🛵 طلب تسجيل سائق جديد في TEER!',
+      body: `👤 ${name} (${role}) • 📱 ${phone} • 📍 ${area}`,
+      name,
+      phone,
+      area,
+      role,
+    };
+  }
+
+  return {
+    kind: 'customer',
+    title: '👤 طلب تسجيل عميل جديد في TEER!',
+    body: `الاسم: ${name} • 📱 ${phone} • 📍 ${area}`,
+    name,
+    phone,
+    area,
+    role: '',
+  };
+}
+
+export function collectAdminPushTargets(adminTokens) {
+  if (!adminTokens || typeof adminTokens !== 'object') return [];
+  const targetsByToken = new Map();
+
+  for (const [key, entry] of Object.entries(adminTokens)) {
+    if (!entry) continue;
+    if (typeof entry === 'object' && entry.enabled === false) continue;
+    const token = typeof entry === 'string'
+      ? entry.trim()
+      : (typeof entry.token === 'string' ? entry.token.trim() : '');
+    if (!token) continue;
+
+    const existing = targetsByToken.get(token);
+    if (existing) existing.keys.push(key);
+    else targetsByToken.set(token, { token, keys: [key] });
+  }
+
+  return [...targetsByToken.values()];
+}
+
+export function buildAdminRegistrationFcmV1Message({ token, registrationId, notification, adminUrls }) {
+  const tag = `admin-reg-${notification.kind}-${registrationId}`;
+  const targetUrl = new URL(
+    `#registrations?type=${encodeURIComponent(notification.kind)}&id=${encodeURIComponent(String(registrationId))}`,
+    adminUrls.link,
+  ).href;
+
+  return {
+    message: {
+      token,
+      notification: {
+        title: notification.title,
+        body: notification.body,
+      },
+      data: {
+        title: notification.title,
+        body: notification.body,
+        url: targetUrl,
+        registrationId: String(registrationId),
+        kind: notification.kind,
+        tag,
+        name: notification.name || '',
+        phone: notification.phone || '',
+        area: notification.area || '',
+        role: notification.role || '',
+        icon: adminUrls.icon,
+        badge: adminUrls.badge || adminUrls.icon,
+      },
+      webpush: {
+        headers: {
+          Urgency: 'high',
+          TTL: '3600',
+        },
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          icon: adminUrls.icon,
+          badge: adminUrls.badge || adminUrls.icon,
+          dir: 'rtl',
+          lang: 'ar',
+          tag,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [250, 100, 250],
+          actions: [
+            { action: 'open', title: 'مراجعة الطلب' },
+            { action: 'dismiss', title: 'إغلاق' },
+          ],
+        },
+        fcm_options: {
+          link: targetUrl,
+        },
+      },
+      android: {
+        priority: 'high',
+        ttl: '3600s',
+        notification: {
+          title: notification.title,
+          body: notification.body,
+          tag,
+          channel_id: 'teer_admin_registrations',
+          default_sound: true,
+          default_vibrate_timings: true,
+        },
+      },
+    },
+  };
+}

@@ -25,6 +25,12 @@ let seenOrderIds = new Set();
 let adminMsgsListenerReady = false;
 let seenAdminMsgIds = new Set();
 let pendingNotificationOrderId = '';
+let driverRegListener = null;
+let pendingDriverRegId = null;
+let pendingDriverReg = null;
+let driverRegSubmitting = false;
+const DRIVER_PENDING_REG_KEY = 'driver_pending_registration_id';
+const ALLOWED_DRIVER_ROLES = ['سائق توك توك ومشوار', 'مندوب عام', 'مندوب شحن'];
 
 function applyTheme(theme){
     const light = theme === 'light';
@@ -222,7 +228,11 @@ setTimeout(()=>{
             setTimeout(()=>{ if(sp) sp.style.display = 'none'; }, 600);
         }
     } else {
+        const savedPendingId = localStorage.getItem(DRIVER_PENDING_REG_KEY);
         $id('loginSection').style.display = 'flex';
+        if(savedPendingId){
+            watchDriverPendingRegistration(savedPendingId);
+        }
         setTimeout(()=>{ if(sp) sp.style.display = 'none'; }, 600);
     }
 }, 2200);
@@ -301,12 +311,290 @@ function registerListener(queryOrRef, event, handler){
     return handler;
 }
 
+function detachDriverRegListener(){
+    if(driverRegListener && pendingDriverRegId){
+        try{ db.ref('driver_registrations/' + pendingDriverRegId).off('value', driverRegListener); }catch(e){}
+    }
+    driverRegListener = null;
+}
+
 function detachAllDriverListeners(){
     while(activeListeners.length){
         const entry = activeListeners.pop();
         try{ entry.ref.off(entry.event, entry.handler); }catch(e){}
     }
     driverNotifListener = null;
+    detachDriverRegListener();
+}
+
+function switchAuthMode(mode){
+    const isRegister = mode === 'register';
+    const loginForm = $id('driverLoginForm');
+    const regForm = $id('driverRegisterForm');
+    const waitBox = $id('driverWaitingBox');
+    const tabs = $id('authModeTabs');
+    const loginTab = $id('authTabLogin');
+    const regTab = $id('authTabRegister');
+    const title = $id('authCardTitle');
+    const sub = $id('authCardSub');
+    if(waitBox) waitBox.style.display = 'none';
+    if(tabs) tabs.style.display = 'grid';
+    if(loginForm) loginForm.style.display = isRegister ? 'none' : 'block';
+    if(regForm) regForm.style.display = isRegister ? 'block' : 'none';
+    if(loginTab){
+        loginTab.classList?.toggle?.('active', !isRegister);
+        loginTab.setAttribute?.('aria-selected', String(!isRegister));
+    }
+    if(regTab){
+        regTab.classList?.toggle?.('active', isRegister);
+        regTab.setAttribute?.('aria-selected', String(isRegister));
+    }
+    if(title) title.innerText = isRegister ? 'طلب انضمام سائق 🛵' : 'أهلاً يا كابتن 👋';
+    if(sub) sub.innerText = isRegister ? 'سجل بياناتك وهنتواصل معاك بعد المراجعة' : 'سجل دخولك وابدأ شغلك';
+}
+
+function findExistingProviderByPhone(area, phone){
+    const clean = String(phone || '').replace(/\D/g, '');
+    return db.ref(`providers/${area}`).orderByChild('phone').equalTo(clean).once('value').then(snap=>{
+        let found = null;
+        snap.forEach(c=>{
+            const p = c.val();
+            if(p && String(p.phone || '').replace(/\D/g, '') === clean) found = { ...p, area, key: c.key };
+        });
+        return found;
+    }).catch(()=>{
+        return db.ref(`providers/${area}`).once('value').then(snap=>{
+            let found = null;
+            snap.forEach(c=>{
+                const p = c.val();
+                if(p && String(p.phone || '').replace(/\D/g, '') === clean) found = { ...p, area, key: c.key };
+            });
+            return found;
+        });
+    });
+}
+
+function findDriverRegistrationsByPhone(phone){
+    const clean = String(phone || '').replace(/\D/g, '');
+    return db.ref('driver_registrations').orderByChild('phone').equalTo(clean).once('value').then(snap=>{
+        const list = [];
+        snap.forEach(c=>{ const v = c.val(); if(v) list.push({ ...v, id: c.key }); });
+        return list;
+    }).catch(()=>{
+        return db.ref('driver_registrations').once('value').then(snap=>{
+            const list = [];
+            snap.forEach(c=>{
+                const v = c.val();
+                if(v && String(v.phone || '').replace(/\D/g, '') === clean) list.push({ ...v, id: c.key });
+            });
+            return list;
+        });
+    });
+}
+
+function renderDriverWaitingBox(reg){
+    const box = $id('driverWaitingBox');
+    if(!box) return;
+    if(!reg){
+        box.innerHTML = `<div class="driver-wait-badge rejected"><i class="fas fa-info-circle"></i> الطلب غير موجود</div>
+            <p style="font-size:12.5px;color:var(--text-muted);line-height:1.7">ممكن يكون تم حذف الطلب أو انتهت صلاحيته.</p>
+            <button type="button" class="btn-main" onclick="backToDriverLogin()"><i class="fas fa-redo"></i> رجوع للتسجيل</button>`;
+        return;
+    }
+    const status = reg.status || 'pending';
+    const name = escapeHtml(reg.name || 'سائق');
+    const phone = escapeHtml(reg.phone || '-');
+    const area = escapeHtml(reg.area || '-');
+    const role = escapeHtml(reg.role || 'سائق');
+    if(status === 'approved'){
+        const code = escapeHtml(reg.approvedCode || '');
+        box.innerHTML = `<div class="driver-wait-badge approved"><i class="fas fa-check-circle"></i> 🎉 تمت الموافقة على طلبك!</div>
+            <div class="driver-wait-info">
+                <div><b>الاسم:</b> ${name}</div>
+                <div><b>النوع:</b> ${role}</div>
+                <div><b>المنطقة:</b> ${area}</div>
+            </div>
+            ${code ? `<div style="font-size:11.5px;color:var(--text-muted)">كود الدخول الخاص بك (احفظه):</div><div class="driver-wait-code">${code}</div>` : ''}
+            <button type="button" class="btn-main" onclick="completeDriverApprovedLogin()"><i class="fas fa-sign-in-alt"></i> دخول للتطبيق الآن</button>
+            <button type="button" class="btn-secondary-auth" onclick="backToDriverLogin()"><i class="fas fa-arrow-right"></i> شاشة تسجيل الدخول</button>`;
+        return;
+    }
+    if(status === 'pending'){
+        box.innerHTML = `<div class="driver-wait-badge"><i class="fas fa-hourglass-half"></i> طلبك قيد مراجعة الإدارة</div>
+            <div class="driver-wait-info">
+                <div><b>الاسم:</b> ${name}</div>
+                <div><b>الموبايل:</b> ${phone}</div>
+                <div><b>المنطقة:</b> ${area}</div>
+                <div><b>نوع العمل:</b> ${role}</div>
+            </div>
+            <p style="font-size:11.5px;color:var(--text-muted);line-height:1.7">تم إرسال إشعار للإدارة. أول ما يوافقوا هيظهرلك كود الدخول وتدخل فوراً من هنا.</p>
+            <button type="button" class="btn-secondary-auth danger" onclick="cancelDriverRegistration()"><i class="fas fa-times"></i> إلغاء الطلب</button>
+            <button type="button" class="btn-secondary-auth" onclick="backToDriverLogin()"><i class="fas fa-arrow-right"></i> عندي كود دخول بالفعل</button>`;
+        return;
+    }
+    const isBanned = status === 'banned';
+    const isRejected = status === 'rejected';
+    const label = isBanned ? '🚫 الرقم محظور' : isRejected ? '❌ تم رفض الطلب' : 'تم إلغاء الطلب';
+    const reason = isRejected && reg.rejectReason ? `<div class="driver-wait-info"><b>السبب:</b> ${escapeHtml(reg.rejectReason)}</div>` : '';
+    box.innerHTML = `<div class="driver-wait-badge rejected">${label}</div>
+        ${reason}
+        <button type="button" class="btn-main" onclick="backToDriverLogin()"><i class="fas fa-arrow-right"></i> رجوع</button>`;
+}
+
+function watchDriverPendingRegistration(regId){
+    if(!regId) return;
+    detachDriverRegListener();
+    pendingDriverRegId = regId;
+    const tabs = $id('authModeTabs');
+    const loginForm = $id('driverLoginForm');
+    const regForm = $id('driverRegisterForm');
+    const waitBox = $id('driverWaitingBox');
+    const title = $id('authCardTitle');
+    const sub = $id('authCardSub');
+    if(tabs) tabs.style.display = 'none';
+    if(loginForm) loginForm.style.display = 'none';
+    if(regForm) regForm.style.display = 'none';
+    if(waitBox){
+        waitBox.style.display = 'block';
+        waitBox.innerHTML = '<div style="padding:18px;color:var(--text-muted)"><i class="fas fa-spinner fa-spin"></i> جاري متابعة حالة الطلب...</div>';
+    }
+    if(title) title.innerText = 'حالة طلب التسجيل';
+    if(sub) sub.innerText = 'يتم التحديث تلقائياً';
+
+    const ref = db.ref('driver_registrations/' + regId);
+    driverRegListener = (snap)=>{
+        const val = snap && typeof snap.val === 'function' ? snap.val() : null;
+        pendingDriverReg = val ? { ...val, id: regId } : null;
+        renderDriverWaitingBox(pendingDriverReg);
+    };
+    ref.on('value', driverRegListener);
+}
+
+async function submitDriverRegistration(){
+    if(driverRegSubmitting) return;
+    const name = ($id('regNameInput')?.value || '').trim();
+    const rawPhone = ($id('regPhoneInput')?.value || '').trim();
+    const clean = rawPhone.replace(/\D/g, '');
+    const role = ($id('regRoleSelect')?.value || '').trim();
+
+    if(name.length < 2) return showToast('اكتب اسمك الكامل','error');
+    if(clean.length !== 11) return showToast('رقم الموبايل لازم 11 رقم','error');
+    if(!selectedArea) return showToast('اختر منطقتك أولاً','error');
+    if(!ALLOWED_DRIVER_ROLES.includes(role)) return showToast('اختر نوع العمل','error');
+
+    const btn = $id('regSubmitBtn');
+    driverRegSubmitting = true;
+    if(btn){ btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري الإرسال...'; }
+
+    try{
+        const blackSnap = await db.ref('blacklist/' + clean).once('value');
+        if(blackSnap.exists()){
+            showToast('🚫 الرقم ده محظور من الإدارة','error');
+            return;
+        }
+        const existingProvider = await findExistingProviderByPhone(selectedArea, clean);
+        if(existingProvider){
+            showToast('أنت مسجل بالفعل — سجّل دخولك الآن','info');
+            switchAuthMode('login');
+            if($id('phoneInput')) $id('phoneInput').value = clean;
+            return;
+        }
+        const existingRegs = (await findDriverRegistrationsByPhone(clean))
+            .filter(item => item.status === 'pending' || item.status === 'approved')
+            .sort((a, b) => (b.requestedAt || 0) - (a.requestedAt || 0));
+        const approvedReg = existingRegs.find(item => item.status === 'approved');
+        if(approvedReg){
+            localStorage.setItem(DRIVER_PENDING_REG_KEY, approvedReg.id);
+            watchDriverPendingRegistration(approvedReg.id);
+            return;
+        }
+        const pendingReg = existingRegs.find(item => item.status === 'pending');
+        if(pendingReg){
+            localStorage.setItem(DRIVER_PENDING_REG_KEY, pendingReg.id);
+            if(!pendingReg.adminPushSentAt){
+                void window.TeerNotifications?.push?.notifyAdminForRegistration?.(pendingReg.id);
+            }
+            watchDriverPendingRegistration(pendingReg.id);
+            showToast('عندك طلب قيد المراجعة بالفعل','info');
+            return;
+        }
+
+        const request = {
+            name,
+            phone: clean,
+            area: selectedArea,
+            role,
+            accountType: 'driver',
+            status: 'pending',
+            requestedAt: Date.now(),
+            deviceInfo: String(navigator.userAgent || '').substring(0, 100)
+        };
+        const newRef = db.ref('driver_registrations').push();
+        const newId = newRef.key;
+        await newRef.set(request);
+        localStorage.setItem(DRIVER_PENDING_REG_KEY, newId);
+        void window.TeerNotifications?.push?.notifyAdminForRegistration?.(newId);
+        watchDriverPendingRegistration(newId);
+        showToast('✅ تم إرسال طلب التسجيل للإدارة','success');
+    }catch(error){
+        console.error('Driver registration failed:', error);
+        showToast('تعذر إرسال الطلب، تأكد من الاتصال وحاول تاني','error');
+    }finally{
+        driverRegSubmitting = false;
+        if(btn){ btn.disabled = false; btn.innerHTML = '<i class="fas fa-paper-plane"></i> إرسال طلب التسجيل'; }
+    }
+}
+
+async function completeDriverApprovedLogin(){
+    const reg = pendingDriverReg;
+    if(!reg || !reg.area){
+        backToDriverLogin();
+        return;
+    }
+    try{
+        let found = null;
+        if(reg.driverKey){
+            const snap = await db.ref(`providers/${reg.area}/${reg.driverKey}`).once('value');
+            if(snap.exists()) found = { ...snap.val(), area: reg.area, key: reg.driverKey };
+        }
+        if(!found && reg.phone){
+            found = await findExistingProviderByPhone(reg.area, reg.phone);
+        }
+        if(!found){
+            showToast('الحساب غير جاهز بعد، تواصل مع الإدارة','error');
+            return;
+        }
+        detachDriverRegListener();
+        pendingDriverRegId = null;
+        pendingDriverReg = null;
+        localStorage.removeItem(DRIVER_PENDING_REG_KEY);
+        driverData = found;
+        persistSafeDriverData(driverData);
+        startApp();
+    }catch{
+        showToast('خطأ في الاتصال، حاول تاني','error');
+    }
+}
+
+function cancelDriverRegistration(){
+    if(!pendingDriverRegId) return backToDriverLogin();
+    const id = pendingDriverRegId;
+    showConfirm('fa-times', 'إلغاء الطلب', 'متأكد من إلغاء طلب التسجيل؟', ()=>{
+        db.ref('driver_registrations/' + id).update({ status: 'cancelled', cancelledAt: Date.now() })
+            .then(()=>{
+                showToast('تم إلغاء طلب التسجيل','info');
+                backToDriverLogin();
+            })
+            .catch(()=> showToast('تعذر إلغاء الطلب','error'));
+    });
+}
+
+function backToDriverLogin(){
+    detachDriverRegListener();
+    pendingDriverRegId = null;
+    pendingDriverReg = null;
+    localStorage.removeItem(DRIVER_PENDING_REG_KEY);
+    switchAuthMode('login');
 }
 
 function startApp(){
@@ -1449,6 +1737,9 @@ function pickArea(area){
     const btn = $id('areaTriggerBtn'), label = $id('areaTriggerLabel');
     if(label) label.innerText = '📍 ' + area;
     if(btn) btn.classList.add('filled');
+    const regBtn = $id('regAreaTriggerBtn'), regLabel = $id('regAreaTriggerLabel');
+    if(regLabel) regLabel.innerText = '📍 ' + area;
+    if(regBtn) regBtn.classList.add('filled');
     closeAreaPicker();
 }
 
